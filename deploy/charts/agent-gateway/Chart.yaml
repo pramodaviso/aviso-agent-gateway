@@ -1,0 +1,11 @@
+apiVersion: v2
+name: agent-gateway
+description: >-
+  Aviso Agent Gateway: agentgateway (open source, Apache 2.0, a Linux Foundation project)
+  as the MCP and A2A data plane, with gateway-authz as its external authorization.
+type: application
+version: 0.1.0
+# The agentgateway release this chart and files/*.yaml are written and validated for.
+# Upgrades follow the design: pinned, on a schedule, after the MCP and A2A conformance
+# suites pass (step 4.9). Change it together with values.yaml agentgateway.image.tag.
+appVersion: "v1.8.1"

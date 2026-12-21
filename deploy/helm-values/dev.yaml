@@ -1,0 +1,65 @@
+# Dev: dev-cluster, namespace dev, beside mcp-server, a2a-server and auth-service-ms.
+# Values checked against those repos' dev helm values and the dev cluster (services,
+# ports, pod labels, ingress groups) on 2026-12-22.
+#
+# Public host https://agents-dev.aviso.com: a placeholder until the design's Open
+# decisions name it. Needs a DNS record to the dev-shared-alb load balancer.
+
+gatewayEnv:
+  # auth-service-ms: issuer = its MCP_OAUTH_ISSUER, byte for byte (as mcp-server and
+  # a2a-server use it). JWKS served at the issuer root.
+  AUTH_ISSUER: https://api-gateway-dev.aviso.com
+  AUTH_JWKS_URL: https://api-gateway-dev.aviso.com/.well-known/jwks.json
+  # MCP: the gateway's new resource, and today's resource (mcp-server AUTH_RESOURCE_URL).
+  MCP_RESOURCE_URL: https://agents-dev.aviso.com/mcp
+  MCP_LEGACY_RESOURCE_URL: https://api-gateway-dev.aviso.com/mcp
+  # mcp-server: Service aviso-mcp-service, port 80 -> pod 8000, endpoint /mcp.
+  MCP_SERVER_URL: http://aviso-mcp-service.dev.svc.cluster.local/mcp
+  # A2A (pool off until M2): today's resource is a2a-server AUTH_AUDIENCE.
+  A2A_RESOURCE_URL: https://agents-dev.aviso.com/a2a
+  A2A_LEGACY_RESOURCE_URL: https://api-gateway-dev.aviso.com/a2a
+  # a2a-server: Service a2a-server, port 80 -> pod 8080. It serves under /a2a/, which
+  # api-gatway-ms forwards unchanged, so the gateway does too.
+  A2A_SERVER_HOST: a2a-server.dev.svc.cluster.local:80
+
+pools:
+  mcp:
+    replicas: 2
+
+gatewayAuthz:
+  image:
+    repository: 369521641981.dkr.ecr.us-east-1.amazonaws.com/dev/gateway-authz
+  replicas: 2
+  mode: report
+  env:
+    # mcp-server's internal tenant API (cluster only; api-gateway never forwards it).
+    GATEWAY_AUTHZ_MCP_SERVER_INTERNAL_URL: http://aviso-mcp-service.dev.svc.cluster.local
+    # auth-service-ms token endpoint: {issuer}/oauth/token.
+    GATEWAY_AUTHZ_TOKEN_URL: https://api-gateway-dev.aviso.com/oauth/token
+
+backends:
+  namespace: dev
+
+ingressFrom:
+  # The ALB uses IP targets from the VPC (a2a-server's policy uses the same range).
+  cidrs: [10.0.0.0/8]
+
+# JWKS and the token endpoint are on the public issuer host; dev has no egress proxy
+# for this namespace.
+publicHttpsEgress: true
+
+ingress:
+  enabled: true
+  host: agents-dev.aviso.com
+  annotations:
+    # The same internet-facing load balancer and certificate as api-gateway-dev.aviso.com.
+    alb.ingress.kubernetes.io/group.name: "dev-shared-alb"
+    alb.ingress.kubernetes.io/scheme: "internet-facing"
+    alb.ingress.kubernetes.io/target-type: "ip"
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:us-east-1:369521641981:certificate/1fb720b5-5cf3-4e3d-a027-7d669922a70d"
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/healthcheck-port: "15021"
+    alb.ingress.kubernetes.io/healthcheck-path: "/healthz/ready"
+    # Long enough for SSE streams and slow tool calls.
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=300

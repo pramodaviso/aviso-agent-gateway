@@ -1,0 +1,50 @@
+# End-to-end test of the Agent Gateway: the pinned agentgateway release with the real
+# config (files/mcp.yaml) and gateway-authz from this repo, against a test token issuer
+# and a mock MCP server. Driven by e2e/run.sh.
+name: agw-e2e
+services:
+  issuer:
+    image: python:3.12-slim-bookworm
+    command: ["python", "-m", "http.server", "9000", "--directory", "/srv"]
+    volumes: ["./state/issuer:/srv:ro"]
+
+  mock-mcp:
+    build: ./mock-mcp
+
+  gateway-authz:
+    build: ../gateway-authz
+    environment:
+      GATEWAY_AUTHZ_MODE: ${GATEWAY_AUTHZ_MODE:-enforce}
+      GATEWAY_AUTHZ_AUTH_ISSUER: http://issuer:9000
+      GATEWAY_AUTHZ_ACCEPTED_AUDIENCES: http://localhost:18080/mcp,https://api-gateway-dev.aviso.com/mcp
+      GATEWAY_AUTHZ_TOKEN_LEEWAY_SECONDS: "0"
+      GATEWAY_AUTHZ_POLICY_SOURCE: file
+      GATEWAY_AUTHZ_POLICY_FILE: /etc/gateway-authz/policies.json
+      GATEWAY_AUTHZ_KILL_SWITCH_FILE: /etc/gateway-authz/switches/kill-switches.json
+      GATEWAY_AUTHZ_TLS_CERT_FILE: /etc/gateway-authz/tls/tls.crt
+      GATEWAY_AUTHZ_TLS_KEY_FILE: /etc/gateway-authz/tls/tls.key
+      GATEWAY_AUTHZ_TLS_CLIENT_CA_FILE: /etc/gateway-authz/tls/ca.crt
+    ports: ["19100:9100"]
+    volumes:
+      - ./policies.json:/etc/gateway-authz/policies.json:ro
+      - ./state/switches:/etc/gateway-authz/switches:ro
+      - ./state/certs/authz-server:/etc/gateway-authz/tls:ro
+    depends_on: [issuer]
+
+  agentgateway:
+    image: cr.agentgateway.dev/agentgateway:v1.8.1
+    command: ["-f", "/etc/agent-gateway/config/config.yaml"]
+    ports: ["18080:8080", "15021:15021"]
+    environment:
+      AGW_SESSION_KEY: ${AGW_SESSION_KEY}
+      AUTH_ISSUER: http://issuer:9000
+      AUTH_JWKS_URL: http://issuer:9000/.well-known/jwks.json
+      MCP_RESOURCE_URL: http://localhost:18080/mcp
+      MCP_LEGACY_RESOURCE_URL: https://api-gateway-dev.aviso.com/mcp
+      MCP_SERVER_URL: http://mock-mcp:8000/mcp
+      GATEWAY_AUTHZ_HOST: gateway-authz:8443
+      GATEWAY_AUTHZ_TLS_NAME: gateway-authz
+    volumes:
+      - ../deploy/charts/agent-gateway/files/mcp.yaml:/etc/agent-gateway/config/config.yaml:ro
+      - ./state/certs/authz-client:/etc/agent-gateway/authz-tls:ro
+    depends_on: [gateway-authz, mock-mcp]

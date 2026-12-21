@@ -1,0 +1,109 @@
+# Defaults. Environment files in deploy/helm-values/agent-gateway/ override them.
+
+agentgateway:
+  image:
+    # Official image of the open-source project, pinned. Mirror it to ECR before prod
+    # and pin by digest there.
+    repository: cr.agentgateway.dev/agentgateway
+    tag: v1.8.1
+    pullPolicy: IfNotPresent
+  # Secret with key `session-key` (openssl rand -hex 32). Same value on every replica,
+  # so an MCP session survives a replica change.
+  sessionKeySecret: agent-gateway-session
+  # Client certificate agentgateway presents to gateway-authz (tls.crt, tls.key, ca.crt).
+  authzClientTlsSecret: agent-gateway-authz-client-tls
+
+# Separate pools for MCP and A2A (bulkheads). Each has its own config file, replicas,
+# limits and scaling signal.
+pools:
+  mcp:
+    enabled: true
+    configFile: files/mcp.yaml
+    replicas: 3
+    resources:
+      requests: {cpu: 100m, memory: 128Mi}
+      limits: {cpu: "1", memory: 512Mi}
+    keda:
+      enabled: false
+      minReplicas: 3
+      maxReplicas: 10
+      # Request rate per replica, from agentgateway's Prometheus metrics.
+      prometheusServer: http://prometheus-server.monitoring.svc
+      query: sum(rate(agentgateway_requests_total{pool="mcp"}[1m]))
+      threshold: "200"
+  a2a:
+    # M2 (step 2.3).
+    enabled: false
+    configFile: files/a2a.yaml
+    replicas: 3
+    resources:
+      requests: {cpu: 100m, memory: 128Mi}
+      limits: {cpu: "1", memory: 512Mi}
+    keda:
+      enabled: false
+      minReplicas: 3
+      maxReplicas: 10
+      prometheusServer: http://prometheus-server.monitoring.svc
+      # Open streams, not request rate: A2A tasks hold connections for minutes.
+      query: sum(agentgateway_downstream_connections{pool="a2a"})
+      threshold: "500"
+
+# Values agentgateway expands into files/*.yaml.
+gatewayEnv:
+  AUTH_ISSUER: ""
+  AUTH_JWKS_URL: ""
+  MCP_RESOURCE_URL: ""
+  MCP_LEGACY_RESOURCE_URL: ""
+  MCP_SERVER_URL: ""
+  A2A_RESOURCE_URL: ""
+  A2A_LEGACY_RESOURCE_URL: ""
+  A2A_SERVER_HOST: ""
+
+gatewayAuthz:
+  image:
+    repository: ""
+    tag: latest
+    pullPolicy: Always
+  replicas: 3
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+  # Server certificate for the mTLS listener (tls.crt, tls.key, ca.crt). ca.crt is the CA
+  # that signed agentgateway's client certificate.
+  serverTlsSecret: gateway-authz-server-tls
+  # private_key_jwt key for gateway-authz's own service token (key `client-key.pem`).
+  clientKeySecret: gateway-authz-client-key
+  # report (at most 30 days, step 1.38), then enforce.
+  mode: report
+  env: {}
+  killSwitches:
+    all_traffic: false
+    tenants: []
+    clients: []
+    users: []
+    tools: []
+  serviceAccount:
+    annotations: {}
+
+# Who may call the gateway's public port: the edge's pods (old paths forwarded by
+# api-gatway-ms) and the load balancer's addresses (IP targets).
+ingressFrom:
+  podLabels: {app.kubernetes.io/instance: api-gateway}
+  cidrs: []
+# Where mcp-server and a2a-server run. Services deployed with ms-templates label their
+# pods app.kubernetes.io/instance=<release> (and name=ms-templates for all of them).
+backends:
+  namespace: dev
+  mcpServerPodLabels: {app.kubernetes.io/instance: aviso-mcp-service}
+  a2aServerPodLabels: {app.kubernetes.io/instance: a2a-server}
+# auth-service-ms's JWKS is served on the public issuer host over TLS, as a2a-server
+# reads it. true: agentgateway may call public addresses on 443 (a cluster without the
+# egress proxy). Production should use the egress-proxy namespace instead (step 1.17).
+publicHttpsEgress: false
+authServiceCidrs: []
+
+ingress:
+  enabled: false
+  className: alb
+  annotations: {}
+  host: ""

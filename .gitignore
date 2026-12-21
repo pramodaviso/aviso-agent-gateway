@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.coverage
+coverage.xml
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.env
+local/certs/
+local/.env
+*.pem
+.DS_Store

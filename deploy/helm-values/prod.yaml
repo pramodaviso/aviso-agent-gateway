@@ -1,0 +1,48 @@
+# Prod: https://agents.aviso.com (placeholder host until Open decisions name it).
+# NOT yet checked against the prod cluster: namespace prod follows mcp-server's deploy
+# workflow (--namespace ${ENV}); confirm services, ALB group and certificate before use.
+gatewayEnv:
+  AUTH_ISSUER: https://api-gateway-prod.aviso.com
+  AUTH_JWKS_URL: https://api-gateway-prod.aviso.com/.well-known/jwks.json
+  MCP_RESOURCE_URL: https://agents.aviso.com/mcp
+  MCP_LEGACY_RESOURCE_URL: https://api-gateway-prod.aviso.com/mcp
+  MCP_SERVER_URL: http://aviso-mcp-service.prod.svc.cluster.local/mcp
+  A2A_RESOURCE_URL: https://agents.aviso.com/a2a
+  A2A_LEGACY_RESOURCE_URL: https://api-gateway-prod.aviso.com/a2a
+  A2A_SERVER_HOST: a2a-server.prod.svc.cluster.local:80
+
+agentgateway:
+  image:
+    # Mirror the pinned upstream image into ECR and pin by digest before go-live.
+    repository: cr.agentgateway.dev/agentgateway
+    tag: v1.8.1
+
+pools:
+  mcp:
+    keda:
+      enabled: true
+
+backends:
+  namespace: prod
+
+gatewayAuthz:
+  image:
+    repository: 270591008196.dkr.ecr.us-east-1.amazonaws.com/gateway-authz
+    pullPolicy: IfNotPresent
+  replicas: 3
+  mode: report
+  env:
+    GATEWAY_AUTHZ_MCP_SERVER_INTERNAL_URL: http://aviso-mcp-service.prod.svc.cluster.local
+    GATEWAY_AUTHZ_TOKEN_URL: https://api-gateway-prod.aviso.com/oauth/token
+
+ingress:
+  enabled: true
+  host: agents.aviso.com
+  annotations:
+    alb.ingress.kubernetes.io/scheme: "internet-facing"
+    alb.ingress.kubernetes.io/target-type: "ip"
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/healthcheck-port: "15021"
+    alb.ingress.kubernetes.io/healthcheck-path: "/healthz/ready"
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=300

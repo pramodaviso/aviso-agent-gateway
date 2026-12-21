@@ -1,0 +1,117 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gateway-authz
+  labels:
+    {{- include "agw.labels" . | nindent 4 }}
+  {{- with .Values.gatewayAuthz.serviceAccount.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway-authz
+  labels:
+    {{- include "agw.labels" . | nindent 4 }}
+    app.kubernetes.io/name: gateway-authz
+spec:
+  replicas: {{ .Values.gatewayAuthz.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gateway-authz
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gateway-authz
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9100"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: gateway-authz
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: gateway-authz
+      containers:
+      - name: gateway-authz
+        image: "{{ .Values.gatewayAuthz.image.repository }}:{{ .Values.gatewayAuthz.image.tag }}"
+        imagePullPolicy: {{ .Values.gatewayAuthz.image.pullPolicy }}
+        ports:
+        - {name: authz, containerPort: 8443}
+        - {name: ops, containerPort: 9100}
+        env:
+        - {name: GATEWAY_AUTHZ_MODE, value: {{ .Values.gatewayAuthz.mode | quote }}}
+        - {name: GATEWAY_AUTHZ_AUTH_ISSUER, value: {{ .Values.gatewayEnv.AUTH_ISSUER | quote }}}
+        - {name: GATEWAY_AUTHZ_AUTH_JWKS_URL, value: {{ .Values.gatewayEnv.AUTH_JWKS_URL | quote }}}
+        - name: GATEWAY_AUTHZ_ACCEPTED_AUDIENCES
+          value: {{ join "," (compact (list .Values.gatewayEnv.MCP_RESOURCE_URL .Values.gatewayEnv.MCP_LEGACY_RESOURCE_URL .Values.gatewayEnv.A2A_RESOURCE_URL .Values.gatewayEnv.A2A_LEGACY_RESOURCE_URL)) | quote }}
+        - {name: GATEWAY_AUTHZ_TLS_CERT_FILE, value: /etc/gateway-authz/tls/tls.crt}
+        - {name: GATEWAY_AUTHZ_TLS_KEY_FILE, value: /etc/gateway-authz/tls/tls.key}
+        - {name: GATEWAY_AUTHZ_TLS_CLIENT_CA_FILE, value: /etc/gateway-authz/tls/ca.crt}
+        - {name: GATEWAY_AUTHZ_CLIENT_KEY_FILE, value: /etc/gateway-authz/client-key/client-key.pem}
+        - {name: GATEWAY_AUTHZ_KILL_SWITCH_FILE, value: /etc/gateway-authz/kill-switches/kill-switches.json}
+        {{- range $k, $v := .Values.gatewayAuthz.env }}
+        - name: {{ $k }}
+          value: {{ $v | quote }}
+        {{- end }}
+        readinessProbe:
+          httpGet: {path: /ready, port: ops}
+          periodSeconds: 10
+          timeoutSeconds: 5
+        livenessProbe:
+          httpGet: {path: /health, port: ops}
+          periodSeconds: 10
+          failureThreshold: 6
+        resources:
+          {{- toYaml .Values.gatewayAuthz.resources | nindent 10 }}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        volumeMounts:
+        - {name: tls, mountPath: /etc/gateway-authz/tls, readOnly: true}
+        - {name: client-key, mountPath: /etc/gateway-authz/client-key, readOnly: true}
+        - {name: kill-switches, mountPath: /etc/gateway-authz/kill-switches, readOnly: true}
+      volumes:
+      - name: tls
+        secret: {secretName: {{ .Values.gatewayAuthz.serverTlsSecret }}}
+      - name: client-key
+        secret: {secretName: {{ .Values.gatewayAuthz.clientKeySecret }}}
+      - name: kill-switches
+        configMap: {name: gateway-authz-kill-switches}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-authz
+  labels:
+    {{- include "agw.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: gateway-authz
+  # Only the mTLS port. Health and metrics stay pod-only.
+  ports:
+  - {name: authz, port: 8443, targetPort: authz}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: gateway-authz
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gateway-authz

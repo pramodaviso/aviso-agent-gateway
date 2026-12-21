@@ -1,0 +1,156 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+#
+# Agent Gateway, MCP pool: agentgateway's MCP routes plus gateway-authz.
+# Pinned to agentgateway v1.8.1 (see Chart.yaml appVersion). Validated against that
+# release's JSON schema by scripts/validate_gateway_config.py.
+#
+# Dollar-brace environment references are expanded by agentgateway when it reads the
+# file, including inside comments: never write one in a comment here. The Helm chart sets
+# them from values; docker-compose sets them from local/.env.
+#
+# Request path (target design, "Request paths"):
+#   edge -> this route -> mcpAuthentication (iss, aud, exp against auth-service-ms JWKS)
+#        -> extAuthz (gateway-authz: tenant policy, kill switches, tool allow-list, audit)
+#        -> mcpAuthorization (tools/list filtered to the caller's tools)
+#        -> mcp-server (the `aviso` product MCP server), caller's token unchanged.
+#
+# Forwarding the caller's /mcp token to mcp-server is the design's one bounded exception
+# to "no token passthrough". It closes at M3 (step 3.4), when gateway-authz exchanges the
+# token per backend.
+
+config:
+  # The admin UI writes config; never expose it in a deployed gateway.
+  adminAddr: "off"
+  readinessAddr: 0.0.0.0:15021
+  statsAddr: 0.0.0.0:15020
+  logging:
+    format: json
+    level: info
+  # Every replica must hold the same key, so an MCP session opened on one replica can be
+  # served by another: agentgateway encrypts the upstream session map into the session id.
+  session:
+    key: ${AGW_SESSION_KEY}
+  mcp:
+    sessionTtl: 30m
+  # Tokens and session ids never reach logs or traces.
+  sensitiveHeaders:
+  - mcp-session-id
+
+binds:
+- port: 8080
+  listeners:
+  - name: public
+    protocol: HTTP
+    routes:
+    # RFC 9728 protected-resource metadata for /mcp. It names auth-service-ms as the
+    # authorization server. No extAuthz here: clients fetch it before they have a token.
+    - name: mcp-resource-metadata
+      matches:
+      - path:
+          exact: /.well-known/oauth-protected-resource/mcp
+      - path:
+          exact: /.well-known/oauth-protected-resource
+      backends:
+      - mcp:
+          targets:
+          - name: aviso
+            mcp:
+              host: ${MCP_SERVER_URL}
+      policies:
+        cors:
+          allowOrigins: ["*"]
+          allowHeaders: [mcp-protocol-version, content-type]
+        mcpAuthentication:
+          mode: strict
+          issuer: ${AUTH_ISSUER}
+          # New resource first; the old one is accepted until the old path closes (1.39).
+          audiences:
+          - ${MCP_RESOURCE_URL}
+          - ${MCP_LEGACY_RESOURCE_URL}
+          jwks:
+            url: ${AUTH_JWKS_URL}
+          resourceMetadata:
+            resource: ${MCP_RESOURCE_URL}
+            scopesSupported: [mcp:read, mcp:tools]
+            bearerMethodsSupported: [header]
+
+    - name: mcp
+      matches:
+      - path:
+          exact: /mcp
+      - path:
+          exact: /mcp/
+      backends:
+      - mcp:
+          # One product server in M1. Per-product endpoints and namespaced federation
+          # arrive at M3 (step 3.4); prefixMode then becomes `always`.
+          prefixMode: never
+          failureMode: failClosed
+          targets:
+          - name: aviso
+            mcp:
+              host: ${MCP_SERVER_URL}
+      policies:
+        cors:
+          allowOrigins: ["*"]
+          allowHeaders: [mcp-protocol-version, content-type, authorization, mcp-session-id]
+          exposeHeaders: [mcp-session-id, www-authenticate]
+        mcpAuthentication:
+          mode: strict
+          issuer: ${AUTH_ISSUER}
+          audiences:
+          - ${MCP_RESOURCE_URL}
+          - ${MCP_LEGACY_RESOURCE_URL}
+          jwks:
+            url: ${AUTH_JWKS_URL}
+          resourceMetadata:
+            resource: ${MCP_RESOURCE_URL}
+            scopesSupported: [mcp:read, mcp:tools]
+            bearerMethodsSupported: [header]
+        # gateway-authz decides every request. It gets the bearer token (and verifies it
+        # again), the MCP session headers and the JSON-RPC body, and answers:
+        #   200 {"filter": bool, "tools": [...]}  allow; tools/list is cut to `tools`
+        #   401 / 403 / 503 with a JSON body      deny; agentgateway returns it as is
+        extAuthz:
+          host: ${GATEWAY_AUTHZ_HOST}
+          failureMode:
+            # Fail closed: if gateway-authz errors or times out, the call is refused.
+            denyWithStatus: 503
+          includeRequestHeaders:
+          - mcp-session-id
+          - mcp-protocol-version
+          - content-type
+          - traceparent
+          includeRequestBody:
+            maxRequestBytes: 262144
+            allowPartialMessage: false
+          policies:
+            backendTLS:
+              cert: /etc/agent-gateway/authz-tls/tls.crt
+              key: /etc/agent-gateway/authz-tls/tls.key
+              root: /etc/agent-gateway/authz-tls/ca.crt
+              hostname: ${GATEWAY_AUTHZ_TLS_NAME}
+          protocol:
+            http:
+              path: '"/authz/mcp"'
+              addRequestHeaders:
+                # agentgateway strips the bearer once it has verified it, and puts it
+                # back only for the upstream (backendAuth passthrough). Hand the verified
+                # token to gateway-authz explicitly; it verifies it again.
+                authorization: '"Bearer " + jwt.rawToken.unredacted()'
+                x-aviso-original-path: request.path
+                x-aviso-original-method: request.method
+              metadata:
+                filter: json(response.body).filter
+                tools: json(response.body).tools
+        # Cuts tools/list to the caller's tools, and refuses a tools/call for a tool the
+        # list would hide. `require` fails closed: if gateway-authz sent no tool list, the
+        # expression errors and the tool is hidden.
+        mcpAuthorization:
+          rules:
+          - require: '!has(mcp.tool) || extauthz.filter == false || mcp.tool.name in extauthz.tools'
+        # The bounded passthrough described at the top of this file.
+        backendAuth:
+          passthrough: {}
+        timeout:
+          requestTimeout: 120s

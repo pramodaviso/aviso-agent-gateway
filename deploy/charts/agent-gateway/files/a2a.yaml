@@ -1,0 +1,73 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+#
+# Agent Gateway, A2A pool: agentgateway's A2A routes plus gateway-authz, in front of
+# a2a-server (the agent runtime). Off in M1. M2 (step 2.3) turns it on for internal
+# callers (MiKI, Studio); M3 (step 3.5) moves all /a2a traffic here.
+#
+# A separate pool from MCP (target design, "How it avoids the risks of one gateway"):
+# A2A streams are long-lived, so this pool scales on open streams, not request rate,
+# and has its own connection limits.
+
+config:
+  adminAddr: "off"
+  readinessAddr: 0.0.0.0:15021
+  statsAddr: 0.0.0.0:15020
+  logging:
+    format: json
+    level: info
+
+binds:
+- port: 8080
+  listeners:
+  - name: public
+    protocol: HTTP
+    routes:
+    - name: a2a
+      matches:
+      - path:
+          pathPrefix: /a2a/
+      backends:
+      - host: ${A2A_SERVER_HOST}
+      policies:
+        # Marks the traffic as A2A: agentgateway parses the JSON-RPC method and rewrites
+        # Agent Card URLs to the gateway's own host.
+        a2a: {}
+        jwtAuth:
+          mode: strict
+          issuer: ${AUTH_ISSUER}
+          audiences:
+          - ${A2A_RESOURCE_URL}
+          - ${A2A_LEGACY_RESOURCE_URL}
+          jwks:
+            url: ${AUTH_JWKS_URL}
+        extAuthz:
+          host: ${GATEWAY_AUTHZ_HOST}
+          failureMode:
+            denyWithStatus: 503
+          includeRequestHeaders:
+          - content-type
+          - traceparent
+          includeRequestBody:
+            maxRequestBytes: 262144
+            allowPartialMessage: false
+          policies:
+            backendTLS:
+              cert: /etc/agent-gateway/authz-tls/tls.crt
+              key: /etc/agent-gateway/authz-tls/tls.key
+              root: /etc/agent-gateway/authz-tls/ca.crt
+              hostname: ${GATEWAY_AUTHZ_TLS_NAME}
+          protocol:
+            http:
+              path: '"/authz/a2a"'
+              addRequestHeaders:
+                # agentgateway strips the bearer once it has verified it, and puts it
+                # back only for the upstream (backendAuth passthrough). Hand the verified
+                # token to gateway-authz explicitly; it verifies it again.
+                authorization: '"Bearer " + jwt.rawToken.unredacted()'
+                x-aviso-original-path: request.path
+                x-aviso-original-method: request.method
+        backendAuth:
+          passthrough: {}
+        timeout:
+          # Streams may run for minutes; only a stalled stream is cut.
+          responseIdleTimeout: 300s

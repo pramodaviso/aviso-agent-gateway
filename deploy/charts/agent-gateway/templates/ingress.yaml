@@ -1,0 +1,31 @@
+{{- if .Values.ingress.enabled }}
+# The gateway's own host (agents[-dev].aviso.com). /mcp and its metadata go to the MCP
+# pool; /a2a to the A2A pool when it is on. The old paths on the API gateway host are
+# forwarded here by api-gatway-ms (step 1.27).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: agent-gateway
+  annotations:
+    {{- toYaml .Values.ingress.annotations | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+  - host: {{ .Values.ingress.host | quote }}
+    http:
+      paths:
+      - path: /mcp
+        pathType: Prefix
+        backend:
+          service: {name: agent-gateway-mcp, port: {name: http}}
+      - path: /.well-known/oauth-protected-resource
+        pathType: Prefix
+        backend:
+          service: {name: agent-gateway-mcp, port: {name: http}}
+      {{- if .Values.pools.a2a.enabled }}
+      - path: /a2a
+        pathType: Prefix
+        backend:
+          service: {name: agent-gateway-a2a, port: {name: http}}
+      {{- end }}
+{{- end }}
