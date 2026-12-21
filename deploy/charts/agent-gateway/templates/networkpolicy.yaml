@@ -1,0 +1,85 @@
+# gateway-authz accepts only agentgateway pods; mTLS is the second lock.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-authz
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gateway-authz
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: agent-gateway
+    ports:
+    - {port: 8443, protocol: TCP}
+  # Prometheus and the kubelet probes reach the ops port.
+  - ports:
+    - {port: 9100, protocol: TCP}
+---
+# agentgateway: the edge may call it; it may call gateway-authz, the backends,
+# auth-service-ms (JWKS) and DNS. Internet egress goes through the egress-proxy
+# namespace once egress routes ship (step 1.17).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: agent-gateway
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - ports:
+    - {port: 8080, protocol: TCP}
+    from:
+    - podSelector:
+        matchLabels:
+          {{- toYaml .Values.ingressFrom.podLabels | nindent 10 }}
+    {{- range .Values.ingressFrom.cidrs }}
+    - ipBlock: {cidr: {{ . }}}
+    {{- end }}
+  - ports:
+    - {port: 15020, protocol: TCP}
+    - {port: 15021, protocol: TCP}
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: gateway-authz
+    ports:
+    - {port: 8443, protocol: TCP}
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ .Values.backends.namespace }}
+      podSelector:
+        matchLabels:
+          {{- toYaml .Values.backends.mcpServerPodLabels | nindent 10 }}
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ .Values.backends.namespace }}
+      podSelector:
+        matchLabels:
+          {{- toYaml .Values.backends.a2aServerPodLabels | nindent 10 }}
+  {{- with .Values.authServiceCidrs }}
+  - to:
+    {{- range . }}
+    - ipBlock: {cidr: {{ . }}}
+    {{- end }}
+    ports:
+    - {port: 443, protocol: TCP}
+  {{- end }}
+  {{- if .Values.publicHttpsEgress }}
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+    ports:
+    - {port: 443, protocol: TCP}
+  {{- end }}
+  - ports:
+    - {port: 53, protocol: UDP}
+    - {port: 53, protocol: TCP}

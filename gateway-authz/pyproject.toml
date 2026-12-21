@@ -1,0 +1,122 @@
+[build-system]
+requires = ["hatchling>=1.31.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gateway-authz"
+version = "0.1.0"
+description = "External authorization for the Aviso Agent Gateway (agentgateway)."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+authors = [{ name = "Aviso" }]
+dependencies = [
+    "pydantic>=2.6",
+    "pydantic-settings>=2.2",
+    "starlette>=0.47",
+    "uvicorn>=0.35",
+    "httpx>=0.27",
+    # Verifies the caller's token again (defence in depth) and signs the
+    # private_key_jwt client assertion for gateway-authz's own service token.
+    "pyjwt[crypto]>=2.15.0",
+    "prometheus-client>=0.21",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-cov>=5.0",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.16.0",
+    "mypy>=2.3.0",
+    "import-linter>=2.0",
+    "respx>=0.22",
+]
+
+[project.scripts]
+gateway-authz = "server:main"
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.hatch.build.targets.wheel]
+only-include = [
+    "src/application",
+    "src/domain",
+    "src/infrastructure",
+    "src/presentation",
+    "src/server.py",
+]
+sources = ["src"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+    "--cov=src",
+    "--cov-report=term-missing",
+    "--cov-branch",
+    "--cov-fail-under=95",
+]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+pythonpath = ["src"]
+
+[tool.coverage.run]
+branch = true
+source = ["src"]
+
+[tool.coverage.report]
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "\\.\\.\\.$",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PT", "C4", "PL"]
+# PLR0911: decision functions are guard clauses, one return per refusal reason.
+ignore = ["PLR0913", "PLR2004", "PLR0911"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108", "PLR0915", "PLC0415"]
+# Setting names such as token_scope are not secrets.
+"src/infrastructure/settings.py" = ["S105"]
+"src/domain/caller.py" = ["S105"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+plugins = ["pydantic.mypy"]
+
+[tool.importlinter]
+root_packages = ["domain", "application", "infrastructure", "presentation"]
+
+[[tool.importlinter.contracts]]
+name = "Layers: presentation > application > domain; infrastructure implements domain ports"
+type = "layers"
+layers = [
+    "presentation",
+    "application",
+    "domain",
+]
+
+[[tool.importlinter.contracts]]
+name = "Domain imports no other layer"
+type = "forbidden"
+source_modules = ["domain"]
+forbidden_modules = ["application", "infrastructure", "presentation"]
+
+[[tool.importlinter.contracts]]
+name = "Application does not import adapters"
+type = "forbidden"
+source_modules = ["application"]
+forbidden_modules = ["infrastructure", "presentation"]

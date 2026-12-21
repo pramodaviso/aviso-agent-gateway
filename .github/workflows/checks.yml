@@ -1,0 +1,79 @@
+name: Checks
+
+# gateway-authz quality gate, and the agentgateway config checked three ways:
+# the pinned release's JSON schema, the pinned binary's --validate-only, and helm.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # Keep in step with deploy/charts/agent-gateway/Chart.yaml appVersion.
+  AGENTGATEWAY_VERSION: v1.8.1
+
+jobs:
+  gateway-authz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: gateway-authz
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.8"
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - run: uv run ruff check src tests
+      - run: uv run ruff format --check src tests
+      - run: uv run mypy src
+      - run: uv run lint-imports
+      - run: uv run pytest
+
+  gateway-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.8"
+          python-version: "3.12"
+      - name: Pinned version matches the chart
+        run: |
+          chart=$(grep '^appVersion:' deploy/charts/agent-gateway/Chart.yaml | tr -d '" ' | cut -d: -f2)
+          image=$(grep -A3 '^agentgateway:' deploy/charts/agent-gateway/values.yaml | grep 'tag:' | awk '{print $2}')
+          test "$chart" = "$AGENTGATEWAY_VERSION" && test "$image" = "$AGENTGATEWAY_VERSION"
+      - name: Validate against the pinned release's schema
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/agentgateway/agentgateway/${AGENTGATEWAY_VERSION}/schema/config.json" -o /tmp/agentgateway-config-schema.json
+          uv run --no-project --with jsonschema --with pyyaml \
+            python scripts/validate_gateway_config.py --schema /tmp/agentgateway-config-schema.json \
+            deploy/charts/agent-gateway/files/*.yaml
+      - name: Validate with the pinned agentgateway binary
+        run: scripts/validate_with_agentgateway.sh "$AGENTGATEWAY_VERSION"
+      - uses: azure/setup-helm@v5
+      - name: Helm lint and render
+        run: |
+          helm lint deploy/charts/agent-gateway -f deploy/helm-values/dev.yaml
+          for env in dev prod; do
+            helm template agw deploy/charts/agent-gateway -f deploy/helm-values/$env.yaml > /dev/null
+          done
+
+  e2e:
+    # The pinned agentgateway with the real config and gateway-authz, against a test
+    # issuer and a mock MCP server: real MCP traffic, enforce then report mode.
+    needs: [gateway-authz, gateway-config]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.8"
+          python-version: "3.12"
+      - run: e2e/run.sh

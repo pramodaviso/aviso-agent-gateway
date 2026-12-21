@@ -1,0 +1,7 @@
+{
+  "policies": {
+    "acme.com": {"channels": ["user_oauth", "service_account"], "tools": ["get_deal", "list_deals"]},
+    "beta.com": {"channels": ["user_oauth"], "tools": ["list_deals"]},
+    "frozen.com": {"channels": ["user_oauth"], "tools": ["list_deals"], "suspended": true}
+  }
+}

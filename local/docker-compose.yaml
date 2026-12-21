@@ -1,0 +1,38 @@
+# Local Agent Gateway: agentgateway (pinned open-source release) + gateway-authz, in front
+# of an mcp-server running on the host at :8000.
+#   ./gen-certs.sh && cp .env.example .env   (fill AGW_SESSION_KEY)
+#   docker compose up --build
+#   MCP endpoint: http://localhost:8080/mcp
+services:
+  agentgateway:
+    image: cr.agentgateway.dev/agentgateway:v1.8.1
+    command: ["-f", "/etc/agent-gateway/config/config.yaml"]
+    ports: ["8080:8080", "15021:15021"]
+    env_file: .env
+    environment:
+      GATEWAY_AUTHZ_HOST: gateway-authz:8443
+      GATEWAY_AUTHZ_TLS_NAME: gateway-authz
+    volumes:
+      - ../deploy/charts/agent-gateway/files/mcp.yaml:/etc/agent-gateway/config/config.yaml:ro
+      - ./certs/authz-client:/etc/agent-gateway/authz-tls:ro
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: [gateway-authz]
+
+  gateway-authz:
+    build: ../gateway-authz
+    environment:
+      GATEWAY_AUTHZ_MODE: enforce
+      GATEWAY_AUTHZ_AUTH_ISSUER: ${AUTH_ISSUER}
+      GATEWAY_AUTHZ_AUTH_JWKS_URL: ${AUTH_JWKS_URL}
+      GATEWAY_AUTHZ_ACCEPTED_AUDIENCES: ${MCP_RESOURCE_URL},${MCP_LEGACY_RESOURCE_URL}
+      GATEWAY_AUTHZ_POLICY_SOURCE: file
+      GATEWAY_AUTHZ_POLICY_FILE: /etc/gateway-authz/policies.json
+      GATEWAY_AUTHZ_KILL_SWITCH_FILE: /etc/gateway-authz/kill-switches.json
+      GATEWAY_AUTHZ_TLS_CERT_FILE: /etc/gateway-authz/tls/tls.crt
+      GATEWAY_AUTHZ_TLS_KEY_FILE: /etc/gateway-authz/tls/tls.key
+      GATEWAY_AUTHZ_TLS_CLIENT_CA_FILE: /etc/gateway-authz/tls/ca.crt
+    ports: ["9100:9100"]
+    volumes:
+      - ./policies.json:/etc/gateway-authz/policies.json:ro
+      - ./kill-switches.json:/etc/gateway-authz/kill-switches.json:ro
+      - ./certs/authz-server:/etc/gateway-authz/tls:ro
