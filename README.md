@@ -18,7 +18,7 @@ target design (*Do we need an MCP and agent gateway?*, *How to build it*):
 
 Not here yet (they wait for other steps): egress routes to customer gateways (1.17, needs
 the registry 1.43, the credential broker and token exchange 1.4), agents as MCP tools
-(1.21), token exchange per backend (2.15, 3.4). See `docs/architecture.md`.
+(1.21), token exchange per backend (2.15, 3.4). See `docs/architecture.md` and `docs/responsibilities.md`.
 
 ## Layout
 

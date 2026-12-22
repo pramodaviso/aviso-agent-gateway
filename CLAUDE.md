@@ -8,3 +8,5 @@
 - Every failure path denies (fail closed). Never log tokens or tool arguments.
 - agentgateway is pinned. Config in `deploy/charts/agent-gateway/files/` must validate
   against that release's schema (`scripts/validate_gateway_config.py`).
+- Roles and responsibilities across services are in docs/responsibilities.md. gateway-authz
+  only reads from other services; it never issues tokens, writes policy or stores data.
