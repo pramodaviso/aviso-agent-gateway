@@ -26,8 +26,9 @@ __all__ = [
 
 Route = Literal["mcp", "a2a"]
 
-# /a2a/tenants/<tenant>/... : the tenant this request is addressed to.
-_A2A_TENANT_PATH = re.compile(r"^/a2a/tenants/(?P<tenant>[^/]+)(?:/|$)")
+# /a2a/tenants/<tenant>/... and its /a2a/v1/tenants/<tenant>/... alias (a2a-server's
+# presentation/paths.py and api_v1.py): the tenant this request is addressed to.
+_A2A_TENANT_PATH = re.compile(r"^/a2a/(?:v1/)?tenants/(?P<tenant>[^/?]+)(?:[/?]|$)")
 
 
 class RpcCall(BaseModel):

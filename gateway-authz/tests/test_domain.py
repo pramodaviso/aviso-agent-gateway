@@ -154,6 +154,20 @@ class TestEvaluateA2a:
         decision = evaluate_a2a(_caller(), KillSwitches(), "/a2a/tenants/other.com/agents/x")
         assert decision.reason == "tenant_mismatch"
 
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/a2a/v1/tenants/other.com/settings",
+            "/a2a/tenants/other.com",
+            "/a2a/tenants/other.com?x=1",
+        ],
+    )
+    def test_other_tenant_through_every_path_form(self, path: str) -> None:
+        assert evaluate_a2a(_caller(), KillSwitches(), path).reason == "tenant_mismatch"
+
+    def test_v1_alias_same_tenant(self) -> None:
+        assert evaluate_a2a(_caller(), KillSwitches(), "/a2a/v1/tenants/acme.com/agents").allowed
+
     def test_path_without_tenant_is_left_to_the_runtime(self) -> None:
         assert evaluate_a2a(_caller(), KillSwitches(), "/a2a/agents/x").allowed
 

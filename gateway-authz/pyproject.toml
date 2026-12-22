@@ -38,6 +38,8 @@ gateway-authz = "server:main"
 
 [tool.uv]
 default-groups = ["dev"]
+# Keep in step with UV_VERSION in the Dockerfile and checks.yml (as mcp-server does).
+required-version = ">=0.13.8"
 
 [tool.hatch.build.targets.wheel]
 only-include = [
@@ -58,7 +60,7 @@ addopts = [
     "--cov=src",
     "--cov-report=term-missing",
     "--cov-branch",
-    "--cov-fail-under=95",
+    "--cov-fail-under=100",
 ]
 testpaths = ["tests"]
 asyncio_mode = "auto"
