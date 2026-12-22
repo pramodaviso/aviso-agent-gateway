@@ -58,18 +58,19 @@ jobs:
           chart=$(grep '^appVersion:' deploy/charts/agent-gateway/Chart.yaml | tr -d '" ' | cut -d: -f2)
           image=$(grep -A3 '^agentgateway:' deploy/charts/agent-gateway/values.yaml | grep 'tag:' | awk '{print $2}')
           test "$chart" = "$AGENTGATEWAY_VERSION" && test "$image" = "$AGENTGATEWAY_VERSION"
+      - uses: azure/setup-helm@v5
       - name: Validate against the pinned release's schema
         run: |
           curl -fsSL "https://raw.githubusercontent.com/agentgateway/agentgateway/${AGENTGATEWAY_VERSION}/schema/config.json" -o /tmp/agentgateway-config-schema.json
           uv run --no-project --with jsonschema --with pyyaml \
             python scripts/validate_gateway_config.py --schema /tmp/agentgateway-config-schema.json \
-            deploy/charts/agent-gateway/files/*.yaml
+            $(scripts/render_gateway_configs.sh /tmp/agw-configs)
       - name: Validate with the pinned agentgateway binary
         run: scripts/validate_with_agentgateway.sh "$AGENTGATEWAY_VERSION"
-      - uses: azure/setup-helm@v5
       - name: Helm lint and render
         run: |
           helm lint deploy/charts/agent-gateway -f deploy/helm-values/dev.yaml
+          helm lint deploy/charts/agent-gateway -f deploy/helm-values/dev.yaml -f scripts/ci-egress-values.yaml
           for env in dev prod; do
             helm template agw deploy/charts/agent-gateway -f deploy/helm-values/$env.yaml > /dev/null
           done
@@ -86,4 +87,5 @@ jobs:
         with:
           version: "0.13.8"
           python-version: "3.12"
+      - uses: azure/setup-helm@v5
       - run: e2e/run.sh

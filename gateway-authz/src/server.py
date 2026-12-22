@@ -17,8 +17,11 @@ import uvicorn
 from prometheus_client import CollectorRegistry
 
 from application.authorize import Authorizer
-from domain.ports import TenantPolicySource
+from application.egress import EgressAuthorizer
+from domain.ports import AuditSink, KillSwitchSource, TenantPolicySource
 from infrastructure.audit import FanOutAuditSink, JsonLogAuditSink, MetricsAuditSink
+from infrastructure.credentials import BrokerClient, BrokerCredentialSource, TokenExchangeClient
+from infrastructure.egress_targets import FileEgressTargetSource
 from infrastructure.jwt_verifier import JwksTokenVerifier
 from infrastructure.kill_switch import FileKillSwitchSource, NoKillSwitches
 from infrastructure.service_token import PrivateKeyJwtTokenProvider
@@ -52,18 +55,24 @@ async def serve(settings: Settings) -> None:
             if settings.kill_switch_file
             else NoKillSwitches()
         )
+        audit = FanOutAuditSink([JsonLogAuditSink(), MetricsAuditSink(registry)])
         authorizer = Authorizer(
             verifier=verifier,
             policies=_policy_source(settings, http),
             switches=switches,
-            audit=FanOutAuditSink([JsonLogAuditSink(), MetricsAuditSink(registry)]),
+            audit=audit,
             mode=settings.mode,
         )
         ready_checks: dict[str, Callable[[], bool]] = {
             "jwks": verifier.ready,
             "kill_switches": switches.ready,
         }
-        authz = uvicorn.Server(_authz_config(settings, authorizer))
+        egress: EgressAuthorizer | None = None
+        if settings.egress_enabled:
+            egress_http = await stack.enter_async_context(_egress_http(settings))
+            egress, targets = _egress(settings, egress_http, switches, audit)
+            ready_checks["egress_targets"] = targets.ready
+        authz = uvicorn.Server(_authz_config(settings, authorizer, egress))
         ops = uvicorn.Server(
             uvicorn.Config(
                 build_ops_app(registry, ready_checks),
@@ -95,7 +104,59 @@ def _policy_source(settings: Settings, http: httpx.AsyncClient) -> TenantPolicyS
     return CachedTenantPolicySource(inner, ttl_seconds=settings.policy_cache_seconds)
 
 
-def _authz_config(settings: Settings, authorizer: Authorizer) -> uvicorn.Config:
+def _egress_http(settings: Settings) -> httpx.AsyncClient:
+    """One client for the exchange and the broker; the broker's mTLS cert when https."""
+    verify: ssl.SSLContext | bool = True
+    if settings.broker_tls:
+        context = ssl.create_default_context(cafile=settings.broker_tls_ca_file)
+        context.load_cert_chain(settings.broker_tls_cert_file, settings.broker_tls_key_file)
+        verify = context
+    return httpx.AsyncClient(
+        timeout=settings.egress_timeout_seconds, follow_redirects=False, verify=verify
+    )
+
+
+def _egress(
+    settings: Settings,
+    http: httpx.AsyncClient,
+    switches: KillSwitchSource,
+    audit: AuditSink,
+) -> tuple[EgressAuthorizer, FileEgressTargetSource]:
+    targets = FileEgressTargetSource(
+        settings.egress_targets_file, allow_internal=settings.egress_allow_internal_targets
+    )
+    verifier = JwksTokenVerifier(
+        jwks_url=settings.jwks_url,
+        issuer=settings.auth_issuer,
+        audiences=(settings.egress_audience,),
+        algorithms=settings.algorithms,
+        leeway_seconds=settings.token_leeway_seconds,
+    )
+    credentials = BrokerCredentialSource(
+        exchange=TokenExchangeClient(
+            exchange_url=settings.token_exchange_url,
+            assertion_audience=settings.assertion_audience,
+            client_id=settings.client_id,
+            private_key_pem=Path(settings.client_key_file).read_text(encoding="utf-8"),
+            key_id=settings.client_key_id,
+            broker_audience=settings.broker_audience,
+            http=http,
+        ),
+        broker=BrokerClient(broker_url=settings.broker_url, http=http),
+    )
+    egress = EgressAuthorizer(
+        verifier=verifier,
+        targets=targets,
+        switches=switches,
+        credentials=credentials,
+        audit=audit,
+    )
+    return egress, targets
+
+
+def _authz_config(
+    settings: Settings, authorizer: Authorizer, egress: EgressAuthorizer | None = None
+) -> uvicorn.Config:
     tls: dict[str, object] = {}
     if settings.tls_enabled:
         tls = {
@@ -106,7 +167,7 @@ def _authz_config(settings: Settings, authorizer: Authorizer) -> uvicorn.Config:
             "ssl_cert_reqs": ssl.CERT_REQUIRED,
         }
     return uvicorn.Config(
-        build_authz_app(authorizer),
+        build_authz_app(authorizer, egress),
         host=settings.host,
         port=settings.port,
         log_level="warning",

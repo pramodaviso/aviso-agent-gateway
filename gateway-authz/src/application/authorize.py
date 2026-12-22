@@ -40,10 +40,11 @@ __all__ = [
     "InvalidRpcBodyError",
     "Mode",
     "Outcome",
+    "bearer_token",
     "parse_rpc_calls",
 ]
 
-Route = Literal["mcp", "a2a"]
+Route = Literal["mcp", "a2a", "egress"]
 
 
 class Mode(StrEnum):
@@ -147,7 +148,7 @@ class Authorizer:
         return Outcome(answer=answer, evaluated=decision, enforced=enforced)
 
     async def _caller(self, authorization: str | None) -> Caller:
-        token = _bearer(authorization)
+        token = bearer_token(authorization)
         if token is None:
             raise _Refused(Decision.deny("missing_token", status=401))
         try:
@@ -176,7 +177,7 @@ class Authorizer:
             raise _Refused(Decision.deny("kill_switch_unavailable", status=503)) from exc
 
 
-def _bearer(authorization: str | None) -> str | None:
+def bearer_token(authorization: str | None) -> str | None:
     if not authorization:
         return None
     scheme, _, token = authorization.strip().partition(" ")

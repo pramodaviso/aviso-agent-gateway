@@ -63,3 +63,14 @@ ingress:
     alb.ingress.kubernetes.io/healthcheck-path: "/healthz/ready"
     # Long enough for SSE streams and slow tool calls.
     alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=300
+
+# Egress (LM reverse path, step 1.17): off until auth-service-ms's second exchange hop,
+# the credential broker and the BFF are on dev. Values to set then:
+#   pools.egress.enabled: true
+#   gatewayEnv.EGRESS_AUDIENCE: https://agents-dev.aviso.com/egress
+#   gatewayAuthz.egress.tokenExchangeUrl:
+#     http://auth-service-internal.dev.svc.cluster.local/internal/tokens/exchange
+#   gatewayAuthz.egress.brokerUrl: https://credential-broker.dev.svc.cluster.local:8443
+#   gatewayAuthz.egress.brokerAudience: https://api-gateway-dev.aviso.com/broker
+#   egress.callers: the BFF's namespace and pod labels (step 1.24)
+#   egress.targets: LM's entry once LM gives its Okta gateway URL and read tools (1.34)

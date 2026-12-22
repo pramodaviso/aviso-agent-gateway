@@ -9,7 +9,11 @@ metadata:
     {{- include "agw.labels" $ | nindent 4 }}
 data:
   config.yaml: |-
+{{- if $pool.templated }}
+{{ tpl ($.Files.Get $pool.configFile) $ | indent 4 }}
+{{- else }}
 {{ $.Files.Get $pool.configFile | indent 4 }}
+{{- end }}
 {{- end }}
 {{- end }}
 ---
@@ -22,3 +26,16 @@ metadata:
 data:
   kill-switches.json: |-
     {{- toJson .Values.gatewayAuthz.killSwitches | nindent 4 }}
+{{- if .Values.pools.egress.enabled }}
+---
+# The reviewed egress targets: gateway-authz's copy of the list that renders the routes.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-authz-egress-targets
+  labels:
+    {{- include "agw.labels" . | nindent 4 }}
+data:
+  targets.json: |-
+    {{- toJson .Values.egress.targets | nindent 4 }}
+{{- end }}

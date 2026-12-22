@@ -39,13 +39,19 @@ Checked against each repository's code on 2026-12-22.
 | Durable tasks, push, partner calls | a2a-server | none | a2a-server (agent runtime) |
 | Audit of admission decisions | gateway-authz (JSON lines, no tokens or arguments) | mcp-server's own logs | gateway-authz → audit stack |
 | Audit of what a tool did with data | mcp-server | none | product servers |
+| Outbound call to a customer target: allowed or not (target, kill switches, read tools, methods) | gateway-authz (egress) | none | gateway-authz |
+| The user's token for a customer target: held, refreshed, released per call | credential broker | none | credential broker |
+| Token that lets gateway-authz ask the broker (egress token → broker token, act nested) | auth-service-ms (exchange) | none | auth-service-ms |
+| Egress routes, timeouts, no retries, untrusted marking | agentgateway (egress pool) | none | agentgateway |
 
 ## Boundaries this repository keeps
 
 - gateway-authz only **reads** from other services: `GET` on mcp-server's policy API, the
   JWKS, and its own client-credentials token. It has no database, no Redis, no write API.
-- No token is minted or changed here. Until the M3 exchange, the backend receives the
-  caller's own token unchanged (`backendAuth: passthrough`).
+- No token is minted here. Inbound, until the M3 exchange, the backend receives the
+  caller's own token unchanged (`backendAuth: passthrough`). On egress gateway-authz
+  swaps it for the user's own token from the broker, for one call, and keeps no
+  customer token; it caches only the broker-audience token per egress token id.
 - A rule that needs data the gateway does not have (a user's nodes, a record's owner) is
   not approximated here; it stays with the service that owns the data.
 - When a responsibility moves here from another service (column "Target owner"), the

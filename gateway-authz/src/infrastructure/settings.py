@@ -49,6 +49,27 @@ class Settings(BaseSettings):
     client_key_id: str = ""
     token_scope: str = "tenants:read"
 
+    # Egress to customer targets as the user (steps 1.17, 1.19, 1.20). Off by default.
+    egress_enabled: bool = False
+    # aud of the user-context tokens the egress route accepts (auth-service-ms exchange).
+    egress_audience: str = ""
+    # Reviewed targets, the same list that renders agentgateway's egress routes.
+    egress_targets_file: str = ""
+    # Local development and e2e only: allow http and internal hosts as targets.
+    egress_allow_internal_targets: bool = False
+    # auth-service-ms's RFC 8693 exchange on its internal listener.
+    token_exchange_url: str = ""
+    # aud of gateway-authz's client assertion. Empty: {auth_issuer}/oauth/token.
+    exchange_assertion_audience: str = ""
+    # The credential broker's internal listener and the aud of tokens it accepts.
+    broker_url: str = ""
+    broker_audience: str = ""
+    # gateway-authz's client certificate for the broker's mTLS listener.
+    broker_tls_cert_file: str = ""
+    broker_tls_key_file: str = ""
+    broker_tls_ca_file: str = ""
+    egress_timeout_seconds: Annotated[float, Field(gt=0, le=10)] = 3.0
+
     # JSON file of platform kill switches (a mounted ConfigMap). Empty: none.
     kill_switch_file: str = ""
 
@@ -76,9 +97,34 @@ class Settings(BaseSettings):
     def jwks_url(self) -> str:
         return self.auth_jwks_url or f"{self.auth_issuer.rstrip('/')}/.well-known/jwks.json"
 
+    @property
+    def assertion_audience(self) -> str:
+        return self.exchange_assertion_audience or f"{self.auth_issuer.rstrip('/')}/oauth/token"
+
+    @property
+    def broker_tls(self) -> bool:
+        return self.broker_url.startswith("https://")
+
+    def _egress_missing(self) -> list[str]:
+        if not self.egress_enabled:
+            return []
+        names = [
+            "egress_audience",
+            "egress_targets_file",
+            "token_exchange_url",
+            "broker_url",
+            "broker_audience",
+            "client_key_file",
+        ]
+        if self.broker_tls:
+            names += ["broker_tls_cert_file", "broker_tls_key_file", "broker_tls_ca_file"]
+        elif self.broker_url and not self.egress_allow_internal_targets:
+            raise ValueError("GATEWAY_AUTHZ_BROKER_URL must be https (mTLS)")
+        return [name for name in names if not getattr(self, name)]
+
     @model_validator(mode="after")
     def _complete(self) -> Self:
-        missing: list[str] = []
+        missing: list[str] = self._egress_missing()
         if self.policy_source == "mcp-server":
             for name in ("mcp_server_internal_url", "token_url", "client_key_file"):
                 if not getattr(self, name):
