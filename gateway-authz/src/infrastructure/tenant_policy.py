@@ -150,6 +150,11 @@ class CachedTenantPolicySource:
 
 
 def _parse(tenant: str, document: object) -> TenantPolicy:
+    # mcp-server's GET strips only _id; its own reader (policy_from_document) drops every
+    # key starting with "_" (bookkeeping such as _updated_at). Read it the same way, so a
+    # bookkeeping field never makes a tenant's policy unreadable.
+    if isinstance(document, dict):
+        document = {k: v for k, v in document.items() if not str(k).startswith("_")}
     try:
         return TenantPolicy.model_validate(document)
     except ValidationError as exc:

@@ -1,0 +1,18 @@
+# Keeps the pins current: gateway-authz's base-image digest and uv.lock, and GitHub
+# Actions. agentgateway is NOT bumped here: it is upgraded deliberately, on a schedule,
+# after the MCP and A2A conformance suites pass (target design, step 4.9).
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /gateway-authz
+    schedule:
+      interval: weekly
+  - package-ecosystem: uv
+    directory: /gateway-authz
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

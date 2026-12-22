@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1.7
 # gateway-authz: two stages, non-root, no build tools in the runtime image.
-# Pin PYTHON_IMAGE by digest when the ECR repository is created, as mcp-server does.
-ARG PYTHON_IMAGE=python:3.12-slim-bookworm
+# Base pinned by digest (the same python:3.12-slim-bookworm index mcp-server pins), so a
+# rebuild of one commit gets the same OS packages. Dependabot bumps it.
+ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 ARG UV_VERSION=0.13.8
 
 FROM ${PYTHON_IMAGE} AS builder

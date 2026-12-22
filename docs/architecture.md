@@ -57,13 +57,40 @@ How this repository builds the Agent Gateway from the Aviso Agent Platform targe
 
 ## Needed from other repos before dev go-live
 
-| Repo | Change | Step |
-| --- | --- | --- |
-| mcp-server | Accept the new audience (`https://agents-dev.aviso.com/mcp`) as well as the old one; today it takes one `AUTH_RESOURCE_URL` | 1.39 |
-| mcp-server | A read-only scope on `GET /internal/tenants/{t}/mcp-policy` for client `gateway-authz` (today only `auth-service-onboarding` with `tenants:onboard`, which can also write) | 1.38 |
-| auth-service-ms | Register client `gateway-authz` (client credentials, private_key_jwt, scope `tenants:read`); issue tokens for the new resource URL | 1.38, 1.39 |
-| api-gatway-ms | Forward the old `/mcp` paths to the gateway with its auth middleware off for them | 1.27 |
-| Platform | DNS and certificate for `agents-dev.aviso.com`; Secrets `agent-gateway-session`, `agent-gateway-authz-client-tls`, `gateway-authz-server-tls`, `gateway-authz-client-key`; ECR repository `gateway-authz`; mirror of the agentgateway image | 1.16 |
+Checked against each repo's code on 2026-12-22. The gateway itself stores nothing: no
+table, collection or migration of its own (policy is read from mcp-server, kill switches
+from a ConfigMap, audit goes to stdout).
+
+**Data: no new table or collection is needed anywhere for M1.**
+
+| Store | Owner | What the gateway uses | Exists? |
+| --- | --- | --- | --- |
+| Mongo, each tenant's DB, collection `mcp_policy`, `_id: "mcp"` | mcp-server | Read through `GET /internal/tenants/{t}/mcp-policy` | Yes, written by onboarding (upsert). No document means 404, which the gateway treats as "deny". |
+| Postgres registry (`MCP_DATABASE_URL`) | mcp-server / shared-libs | Indirectly (mcp-server resolves the tenant's Mongo) | Yes |
+| auth-service-ms session_db `mcp_oauth_client.allowed_resources` | auth-service-ms | Must include the new resource URL for clients that should get it | Column exists; needs a **data update** (step 1.39), not a migration |
+| a2a-server Postgres (`a2a_tenants`, ...) and tenant Mongo `a2a_*` | a2a-server | Nothing (A2A pool is off in M1) | Yes; schema via its in-code `MIGRATIONS` list (latest 8) |
+
+**Code and settings:**
+
+| Repo | Change | Kind | Step |
+| --- | --- | --- | --- |
+| auth-service-ms | A **platform service client** at `/oauth/token`: client_credentials with private_key_jwt (via `jwks_uri`), not tenant-bound, token with `tenant_scope: platform`, `token_use: service`, new scope `tenants:read`. Today client_credentials only serves tenant-bound `{tenant}$external_client` rows (scopes limited to MCP/A2A scopes) and the onboarding token is minted internally, so this is **code**. Recommended: a `PLATFORM_SERVICE_CLIENTS` setting (like `FIRST_PARTY_OIDC_CLIENTS`), so no table is needed. | code + setting | 1.38 |
+| auth-service-ms | Issue and accept tokens for `https://agents-dev.aviso.com/mcp`: add it to `MCP_OAUTH_ALLOWED_RESOURCES` (setting), but `server_for_resource`, default scopes, `/internal/tokens/map` and introspection know only `EXTERNAL_MCP_RESOURCE_URL`, so they need **code** to accept a list. Plus the `allowed_resources` data update above. | code + setting + data | 1.39 |
+| mcp-server | Accept two audiences. One `auth_resource_url` goes to shared-libs `JwksJwtVerifierConfig(audience: str)`, so this is **code in shared-libs-ms** (audience list) and mcp-server (new setting, `.env.example`). | code (2 repos) | 1.39 |
+| mcp-server | `ServiceTokenGuard` takes one client and one scope for GET, PUT and DELETE. Needs a per-method rule: GET also accepts `gateway-authz` + `tenants:read`; PUT/DELETE stay onboarding-only. **Code.** | code | 1.38 |
+| a2a-server (M2) | Add `https://agents-dev.aviso.com/a2a` to `AUTH_AUDIENCE` (already a list). **Settings only**, in dev.yaml and dev-worker.yaml. | setting | 1.39 |
+| api-gatway-ms | Forward the old `/mcp` paths to the gateway with its auth middleware off for them | code | 1.27 |
+| Platform | DNS for `agents-dev.aviso.com` to `dev-shared-alb`; Secrets `agent-gateway-session`, `agent-gateway-authz-client-tls`, `gateway-authz-server-tls`, `gateway-authz-client-key`; ECR repository `dev/gateway-authz` | infra | 1.16 |
+
+Until the auth-service-ms and mcp-server code lands, the gateway can still go to dev in
+report mode with `GATEWAY_AUTHZ_POLICY_SOURCE=file` (a mounted policy file) instead of the
+mcp-server API,
+and with only the old audience in `mcpAuthentication`.
+
+Found in auth-service-ms while checking (not gateway work): `runtime.py` flags
+`MCP_OAUTH_AUTO_CREATE_TABLES` in production but the refusal to start is commented out;
+`token_exchange.py` (uncommitted) reads `TOKEN_EXCHANGE_*` settings that are not defined
+and its view is not routed yet.
 
 ## Pilot checklist (step 0.9)
 

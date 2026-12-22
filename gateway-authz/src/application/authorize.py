@@ -11,6 +11,7 @@ comparing gateway-authz's decisions with mcp-server's own checks, then ``enforce
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import time
@@ -117,7 +118,7 @@ class Authorizer:
         caller: Caller | None = None
         calls: tuple[RpcCall, ...] = ()
         try:
-            caller = self._caller(request.authorization)
+            caller = await self._caller(request.authorization)
             if request.route == "mcp":
                 calls = _calls_or_refuse(request.body)
                 decision = await self._decide_mcp(caller, calls)
@@ -145,12 +146,13 @@ class Authorizer:
         )
         return Outcome(answer=answer, evaluated=decision, enforced=enforced)
 
-    def _caller(self, authorization: str | None) -> Caller:
+    async def _caller(self, authorization: str | None) -> Caller:
         token = _bearer(authorization)
         if token is None:
             raise _Refused(Decision.deny("missing_token", status=401))
         try:
-            claims = self._verifier.verify(token)
+            # A key-set refresh is a blocking HTTP fetch; keep it off the event loop.
+            claims = await asyncio.to_thread(self._verifier.verify, token)
         except TokenInvalidError as exc:
             raise _Refused(Decision.deny(exc.reason, status=401)) from exc
         try:

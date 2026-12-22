@@ -152,6 +152,23 @@ class TestMcpServerTenantPolicySource:
         assert route.calls[0].request.headers["authorization"] == "Bearer svc-0"
 
     @respx.mock
+    async def test_bookkeeping_keys_are_ignored_as_mcp_server_does(self) -> None:
+        doc = {"channels": ["user_oauth"], "_updated_at": "2026-12-22", "_seeded_by": "x"}
+        respx.get(_url("acme.com")).respond(200, json={"tenant": "acme.com", "policy": doc})
+        async with httpx.AsyncClient() as http:
+            source = McpServerTenantPolicySource(base_url=MCP, http=http, tokens=FakeTokens())
+            assert await source.load("acme.com") == TenantPolicy(channels=frozenset({"user_oauth"}))
+
+    @respx.mock
+    @pytest.mark.parametrize("doc", [{"channels": ["user_oauth"], "new_field": 1}, ["x"]])
+    async def test_unknown_field_or_non_object_fails_closed(self, doc: object) -> None:
+        respx.get(_url("acme.com")).respond(200, json={"tenant": "acme.com", "policy": doc})
+        async with httpx.AsyncClient() as http:
+            source = McpServerTenantPolicySource(base_url=MCP, http=http, tokens=FakeTokens())
+            with pytest.raises(TenantPolicyUnavailableError):
+                await source.load("acme.com")
+
+    @respx.mock
     async def test_no_policy_and_unknown_tenant_are_none(self) -> None:
         respx.get(_url("a.com")).respond(404, json={"tenant": "a.com", "policy": None})
         respx.get(_url("b.com")).respond(200, json={"tenant": "b.com", "policy": None})
@@ -402,3 +419,27 @@ class TestAudit:
 
         JsonLogAuditSink(Broken()).record(_event())
         assert "audit write failed" in caplog.text
+
+
+class TestCoverageEdges:
+    def test_unchanged_kill_switch_file_is_not_reread(self, tmp_path: Path) -> None:
+        path, clock = tmp_path / "k.json", Clock()
+        path.write_text(json.dumps({"users": ["u"]}))
+        source = FileKillSwitchSource(str(path), check_interval_seconds=1, clock=clock)
+        first = source.current()
+        clock.now += 1
+        assert source.current() is first
+
+    async def test_concurrent_loads_share_one_read(self) -> None:
+        import asyncio
+
+        class Slow(CountingSource):
+            async def load(self, tenant: str) -> TenantPolicy | None:
+                await asyncio.sleep(0.01)
+                return await super().load(tenant)
+
+        inner = Slow()
+        cached = CachedTenantPolicySource(inner, ttl_seconds=30)
+        results = await asyncio.gather(*(cached.load("acme.com") for _ in range(5)))
+        assert all(r is not None for r in results)
+        assert inner.calls == 1

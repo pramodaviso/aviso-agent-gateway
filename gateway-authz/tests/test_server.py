@@ -98,3 +98,23 @@ def test_authz_config_requires_client_certificates() -> None:
     )
     assert tls.ssl_cert_reqs == ssl.CERT_REQUIRED
     assert tls.ssl_ca_certs == "/ca.crt"
+
+
+async def test_serve_wires_both_listeners(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import uvicorn
+
+    import server
+
+    started: list[int] = []
+
+    async def fake_serve(self: uvicorn.Server, sockets: Any = None) -> None:
+        started.append(self.config.port)
+
+    monkeypatch.setattr(uvicorn.Server, "serve", fake_serve)
+    switches = tmp_path / "k.json"
+    switches.write_text("{}")
+    await server.serve(_settings(kill_switch_file=str(switches), port=18443, ops_port=19101))
+    assert sorted(started) == [18443, 19101]
+    started.clear()
+    await server.serve(_settings(port=18444, ops_port=19102))
+    assert sorted(started) == [18444, 19102]
