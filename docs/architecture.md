@@ -130,7 +130,7 @@ Egress is off in dev (`pools.egress.enabled: false`) until these exist.
 
 | Repo | Change | Step |
 | --- | --- | --- |
-| auth-service-ms | The exchange's second hop: gateway-authz (platform client, private_key_jwt) exchanges an egress token for `aud` = the broker, `act` nested `{client_id: gateway-authz, act: {client_id: <product>}}`, at most the egress token's lifetime. The first hop (sign-in token to egress token) is in the uncommitted step 1.4 work | 1.4 |
+| auth-service-ms | The exchange, both hops: built on branch `pramod/token-exchange` (on top of `pramod/gateway-authz-platform-client`). Turn on with `TOKEN_EXCHANGE_ENABLED`, `TOKEN_EXCHANGE_AUDIENCES` (egress and broker) and `TOKEN_EXCHANGE_DELEGATIONS` `{"gateway-authz": {"subject_audiences": [<egress>], "audiences": [<broker>]}}`, plus `FIRST_PARTY_OIDC_*` for the web app | 1.3, 1.4 |
 | auth-service-ms | `TOKEN_EXCHANGE_AUDIENCES` lists the gateway's egress (`https://agents-dev.aviso.com/egress`) and the broker | 1.4 |
 | aviso-credential-broker | Deployed on dev with gateway-authz's client certificate trusted on its internal listener; LM's connection registered as target `lm-okta` | 1.11 to 1.13 |
 | analytics-server (BFF) | Calls `/egress/mcp/<target>` on the egress pool's Service with an egress token; turns `connect_required` into the Connect popup | 1.24, 1.25 |
