@@ -70,7 +70,10 @@ from a ConfigMap, audit goes to stdout).
 | auth-service-ms session_db `mcp_oauth_client.allowed_resources` | auth-service-ms | Must include the new resource URL for clients that should get it | Column exists; needs a **data update** (step 1.39), not a migration |
 | a2a-server Postgres (`a2a_tenants`, ...) and tenant Mongo `a2a_*` | a2a-server | Nothing (A2A pool is off in M1) | Yes; schema via its in-code `MIGRATIONS` list (latest 8) |
 
-**Code and settings:**
+**Code and settings.** Status 2026-12-22: the three LM-blocking code changes are on
+branches, not merged: auth-service-ms `pramod/gateway-authz-platform-client`, mcp-server
+`pramod/gateway-audience-and-policy-reader`, shared-libs-ms `pramod/verifier-audience-list`
+(typing only; mcp-server works with the released shared-libs).
 
 | Repo | Change | Kind | Step |
 | --- | --- | --- | --- |
