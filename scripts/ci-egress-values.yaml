@@ -1,0 +1,23 @@
+# Renders the egress pool with one example target, for the config checks in CI
+# (schema and agentgateway --validate-only). Not deployed anywhere.
+pools:
+  egress:
+    enabled: true
+gatewayEnv:
+  EGRESS_AUDIENCE: https://agents.example/egress
+gatewayAuthz:
+  egress:
+    tokenExchangeUrl: http://auth-internal.example/internal/tokens/exchange
+    brokerUrl: https://broker.example:8443
+    brokerAudience: https://broker.example
+egress:
+  callers:
+    namespace: dev
+    podLabels: {app.kubernetes.io/instance: web-bff}
+  targets:
+  - id: example-okta
+    tenant: example.com
+    connection: example-okta
+    url: https://example.okta.example/mcp
+    read_tools: [list_alerts]
+    timeout_seconds: 60

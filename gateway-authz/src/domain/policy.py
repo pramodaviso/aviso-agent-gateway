@@ -66,3 +66,5 @@ class KillSwitches(BaseModel):
     clients: frozenset[str] = Field(default_factory=frozenset)
     users: frozenset[str] = Field(default_factory=frozenset)
     tools: frozenset[str] = Field(default_factory=frozenset)
+    # Egress: customer targets (registry ids) turned off for everyone.
+    targets: frozenset[str] = Field(default_factory=frozenset)

@@ -47,6 +47,24 @@ pools:
       # Open streams, not request rate: A2A tasks hold connections for minutes.
       query: sum(agentgateway_downstream_connections{pool="a2a"})
       threshold: "500"
+  egress:
+    # Outbound to customer targets as the user (step 1.17). Off until the exchange
+    # (1.4), the broker (1.11) and a reviewed target exist.
+    enabled: false
+    configFile: files/egress.yaml
+    # Rendered by Helm: one route per egress.targets entry.
+    templated: true
+    replicas: 3
+    resources:
+      requests: {cpu: 100m, memory: 128Mi}
+      limits: {cpu: "1", memory: 512Mi}
+    keda:
+      enabled: false
+      minReplicas: 3
+      maxReplicas: 10
+      prometheusServer: http://prometheus-server.monitoring.svc
+      query: sum(rate(agentgateway_requests_total{pool="egress"}[1m]))
+      threshold: "100"
 
 # Values agentgateway expands into files/*.yaml.
 gatewayEnv:
@@ -58,6 +76,8 @@ gatewayEnv:
   A2A_RESOURCE_URL: ""
   A2A_LEGACY_RESOURCE_URL: ""
   A2A_SERVER_HOST: ""
+  # aud of the user-context tokens the egress pool accepts (auth-service-ms exchange).
+  EGRESS_AUDIENCE: ""
 
 gatewayAuthz:
   image:
@@ -84,6 +104,26 @@ gatewayAuthz:
     tools: []
   serviceAccount:
     annotations: {}
+  # Egress (with pools.egress.enabled).
+  egress:
+    # auth-service-ms's RFC 8693 exchange on its internal listener.
+    tokenExchangeUrl: ""
+    # The credential broker's internal (mTLS) listener and the aud it accepts.
+    brokerUrl: ""
+    brokerAudience: ""
+    # gateway-authz's client certificate for the broker (tls.crt, tls.key, ca.crt).
+    brokerClientTlsSecret: gateway-authz-broker-client-tls
+
+# Reviewed customer targets (until the registry serves them, step 1.43). Each renders an
+# egress route and is loaded by gateway-authz:
+#   {id, tenant, connection (the broker's target id), url (https), read_tools: [...],
+#    enabled, timeout_seconds (1-120, default 60)}
+egress:
+  targets: []
+  # Pods that may call the egress pool: the web app's back end (step 1.24).
+  callers:
+    podLabels: {}
+    namespace: ""
 
 # Who may call the gateway's public port: the edge's pods (old paths forwarded by
 # api-gatway-ms) and the load balancer's addresses (IP targets).

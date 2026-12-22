@@ -8,12 +8,19 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict
 
 from domain.caller import Caller
+from domain.egress import EgressCaller, EgressTarget
 from domain.evaluation import Decision, RpcCall
 from domain.policy import KillSwitches, TenantPolicy
 
 __all__ = [
     "AuditEvent",
     "AuditSink",
+    "ConnectRequiredError",
+    "CredentialRefusedError",
+    "CredentialSource",
+    "CredentialUnavailableError",
+    "EgressTargetSource",
+    "EgressTargetUnavailableError",
     "KillSwitchSource",
     "KillSwitchUnavailableError",
     "TenantPolicySource",
@@ -57,6 +64,48 @@ class KillSwitchSource(Protocol):
         ...
 
 
+class EgressTargetUnavailableError(Exception):
+    """The target list could not be read. Egress is refused until it can."""
+
+
+class EgressTargetSource(Protocol):
+    def get(self, target_id: str) -> EgressTarget | None:
+        """The target, ``None`` when unknown, or raise unavailable."""
+        ...
+
+
+class ConnectRequiredError(Exception):
+    """The user has no live connection for the target: they must connect (again)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class CredentialRefusedError(Exception):
+    """The exchange or the broker refused this caller. ``reason`` is audited."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class CredentialUnavailableError(Exception):
+    """The exchange or the broker could not answer. The call is refused, never guessed."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class CredentialSource(Protocol):
+    async def access_token(
+        self, egress_token: str, caller: EgressCaller, target: EgressTarget, decision_id: str
+    ) -> str:
+        """The user's own access token for the target, released for this one call."""
+        ...
+
+
 class AuditEvent(BaseModel):
     """One decision, as written to the audit trail. Never holds a token or arguments."""
 
@@ -73,6 +122,10 @@ class AuditEvent(BaseModel):
     calls: tuple[RpcCall, ...] = ()
     session_present: bool = False
     trace_id: str | None = None
+    # Egress only.
+    egress_caller: EgressCaller | None = None
+    target_id: str | None = None
+    decision_id: str | None = None
 
 
 class AuditSink(Protocol):

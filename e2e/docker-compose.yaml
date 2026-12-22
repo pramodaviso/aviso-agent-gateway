@@ -11,6 +11,16 @@ services:
   mock-mcp:
     build: ./mock-mcp
 
+  # Egress: a customer's MCP endpoint, and the exchange plus broker gateway-authz calls.
+  mock-lm:
+    build: ./mock-mcp
+    command: ["python", "/app/lm_server.py"]
+
+  upstreams:
+    build: ./mock-mcp
+    command: ["python", "/app/upstreams.py"]
+    ports: ["19110:9100"]
+
   gateway-authz:
     build: ../gateway-authz
     environment:
@@ -24,8 +34,18 @@ services:
       GATEWAY_AUTHZ_TLS_CERT_FILE: /etc/gateway-authz/tls/tls.crt
       GATEWAY_AUTHZ_TLS_KEY_FILE: /etc/gateway-authz/tls/tls.key
       GATEWAY_AUTHZ_TLS_CLIENT_CA_FILE: /etc/gateway-authz/tls/ca.crt
+      GATEWAY_AUTHZ_EGRESS_ENABLED: "true"
+      GATEWAY_AUTHZ_EGRESS_AUDIENCE: http://localhost:18090/egress
+      GATEWAY_AUTHZ_EGRESS_TARGETS_FILE: /etc/gateway-authz/egress/targets.json
+      GATEWAY_AUTHZ_EGRESS_ALLOW_INTERNAL_TARGETS: "true"
+      GATEWAY_AUTHZ_TOKEN_EXCHANGE_URL: http://upstreams:9100/internal/tokens/exchange
+      GATEWAY_AUTHZ_BROKER_URL: http://upstreams:9100
+      GATEWAY_AUTHZ_BROKER_AUDIENCE: https://broker.e2e
+      GATEWAY_AUTHZ_CLIENT_KEY_FILE: /etc/gateway-authz/client-key.pem
     ports: ["19100:9100"]
     volumes:
+      - ./state/egress:/etc/gateway-authz/egress:ro
+      - ./state/signing-key.pem:/etc/gateway-authz/client-key.pem:ro
       - ./policies.json:/etc/gateway-authz/policies.json:ro
       - ./state/switches:/etc/gateway-authz/switches:ro
       - ./state/certs/authz-server:/etc/gateway-authz/tls:ro
@@ -48,3 +68,19 @@ services:
       - ../deploy/charts/agent-gateway/files/mcp.yaml:/etc/agent-gateway/config/config.yaml:ro
       - ./state/certs/authz-client:/etc/agent-gateway/authz-tls:ro
     depends_on: [gateway-authz, mock-mcp]
+
+  agentgateway-egress:
+    image: cr.agentgateway.dev/agentgateway:v1.8.1
+    command: ["-f", "/etc/agent-gateway/config/config.yaml"]
+    ports: ["18090:8080", "15031:15021"]
+    environment:
+      AGW_SESSION_KEY: ${AGW_SESSION_KEY}
+      AUTH_ISSUER: http://issuer:9000
+      AUTH_JWKS_URL: http://issuer:9000/.well-known/jwks.json
+      EGRESS_AUDIENCE: http://localhost:18090/egress
+      GATEWAY_AUTHZ_HOST: gateway-authz:8443
+      GATEWAY_AUTHZ_TLS_NAME: gateway-authz
+    volumes:
+      - ./state/egress/config.yaml:/etc/agent-gateway/config/config.yaml:ro
+      - ./state/certs/authz-client:/etc/agent-gateway/authz-tls:ro
+    depends_on: [gateway-authz, mock-lm, upstreams]

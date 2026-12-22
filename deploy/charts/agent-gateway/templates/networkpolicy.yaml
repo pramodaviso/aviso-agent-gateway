@@ -27,9 +27,12 @@ kind: NetworkPolicy
 metadata:
   name: agent-gateway
 spec:
+  # The inbound pools. The egress pool has its own policy below.
   podSelector:
     matchLabels:
       app.kubernetes.io/name: agent-gateway
+    matchExpressions:
+    - {key: aviso.com/pool, operator: NotIn, values: [egress]}
   policyTypes: [Ingress, Egress]
   ingress:
   - ports:
@@ -83,3 +86,56 @@ spec:
   - ports:
     - {port: 53, protocol: UDP}
     - {port: 53, protocol: TCP}
+{{- if .Values.pools.egress.enabled }}
+---
+# Egress pool: only the web app's back end may call it; it may call gateway-authz,
+# auth-service-ms (JWKS), DNS and public 443 (customer targets). Production sends that
+# through the egress-proxy namespace's fixed addresses (step 1.17).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-gateway-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: agent-gateway
+      aviso.com/pool: egress
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - ports:
+    - {port: 8080, protocol: TCP}
+    from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ required "egress.callers.namespace" .Values.egress.callers.namespace }}
+      podSelector:
+        matchLabels:
+          {{- required "egress.callers.podLabels" .Values.egress.callers.podLabels | toYaml | nindent 10 }}
+  - ports:
+    - {port: 15020, protocol: TCP}
+    - {port: 15021, protocol: TCP}
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: gateway-authz
+    ports:
+    - {port: 8443, protocol: TCP}
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+    ports:
+    - {port: 443, protocol: TCP}
+  {{- with .Values.authServiceCidrs }}
+  - to:
+    {{- range . }}
+    - ipBlock: {cidr: {{ . }}}
+    {{- end }}
+    ports:
+    - {port: 443, protocol: TCP}
+  {{- end }}
+  - ports:
+    - {port: 53, protocol: UDP}
+    - {port: 53, protocol: TCP}
+{{- end }}

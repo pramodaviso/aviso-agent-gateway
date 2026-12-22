@@ -15,9 +15,9 @@ from collections.abc import Callable
 import httpx
 import jwt
 
-__all__ = ["PrivateKeyJwtTokenProvider", "ServiceTokenError"]
+__all__ = ["ASSERTION_TYPE", "PrivateKeyJwtTokenProvider", "ServiceTokenError", "client_assertion"]
 
-_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 _REFRESH_MARGIN_SECONDS = 60
 
 
@@ -65,7 +65,7 @@ class PrivateKeyJwtTokenProvider:
         data = {
             "grant_type": "client_credentials",
             "client_id": self._client_id,
-            "client_assertion_type": _ASSERTION_TYPE,
+            "client_assertion_type": ASSERTION_TYPE,
             "client_assertion": self._assertion(),
         }
         if self._scope:
@@ -87,18 +87,26 @@ class PrivateKeyJwtTokenProvider:
         return token, lifetime
 
     def _assertion(self) -> str:
-        now = int(self._clock())
-        headers = {"kid": self._key_id} if self._key_id else None
-        return jwt.encode(
-            {
-                "iss": self._client_id,
-                "sub": self._client_id,
-                "aud": self._token_url,
-                "iat": now,
-                "exp": now + 60,
-                "jti": str(uuid.uuid4()),
-            },
-            self._key,
-            algorithm="RS256",
-            headers=headers,
+        return client_assertion(
+            self._client_id, self._key, self._token_url, int(self._clock()), self._key_id
         )
+
+
+def client_assertion(
+    client_id: str, private_key_pem: str, audience: str, now: int, key_id: str = ""
+) -> str:
+    """A single-use RFC 7523 client assertion: one minute, a fresh jti."""
+    headers = {"kid": key_id} if key_id else None
+    return jwt.encode(
+        {
+            "iss": client_id,
+            "sub": client_id,
+            "aud": audience,
+            "iat": now,
+            "exp": now + 60,
+            "jti": str(uuid.uuid4()),
+        },
+        private_key_pem,
+        algorithm="RS256",
+        headers=headers,
+    )
