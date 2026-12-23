@@ -56,7 +56,8 @@ jobs:
       - name: Pinned version matches the chart
         run: |
           chart=$(grep '^appVersion:' deploy/charts/agent-gateway/Chart.yaml | tr -d '" ' | cut -d: -f2)
-          image=$(grep -A3 '^agentgateway:' deploy/charts/agent-gateway/values.yaml | grep 'tag:' | awk '{print $2}')
+          # The tag under agentgateway.image, however many comment lines sit above it.
+          image=$(awk '/^agentgateway:/{f=1;next} f&&/^[^ #]/{f=0} f&&/^ +tag:/{print $2; exit}' deploy/charts/agent-gateway/values.yaml)
           test "$chart" = "$AGENTGATEWAY_VERSION" && test "$image" = "$AGENTGATEWAY_VERSION"
       - name: Validate against the pinned release's schema
         run: |
