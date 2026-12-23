@@ -67,6 +67,7 @@ spec:
     ports:
     - {port: 443, protocol: TCP}
   {{- end }}
+  {{- include "agw.splunkEgress" . | nindent 2 }}
   - ports:
     - {port: 53, protocol: UDP}
     - {port: 53, protocol: TCP}
@@ -135,6 +136,7 @@ spec:
     ports:
     - {port: 443, protocol: TCP}
   {{- end }}
+  {{- include "agw.splunkEgress" . | nindent 2 }}
   - ports:
     - {port: 53, protocol: UDP}
     - {port: 53, protocol: TCP}

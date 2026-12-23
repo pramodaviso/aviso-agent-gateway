@@ -22,11 +22,13 @@ from collections.abc import Callable
 
 from pydantic import BaseModel, ConfigDict
 
+from application._warnings import DependencyWarnings
 from application.authorize import (
     AuthorizationRequest,
     InvalidRpcBodyError,
     bearer_token,
     parse_rpc_calls,
+    unavailable_decision,
 )
 from domain.egress import (
     EgressCaller,
@@ -51,6 +53,7 @@ from domain.ports import (
     KillSwitchUnavailableError,
     TokenInvalidError,
     TokenVerifier,
+    TokenVerifierUnavailableError,
 )
 
 __all__ = ["CREDENTIAL_REFUSALS", "EgressAuthorizer", "EgressOutcome"]
@@ -96,6 +99,7 @@ class EgressAuthorizer:
         self._credentials = credentials
         self._audit = audit
         self._new_id = new_id
+        self._warnings = DependencyWarnings(_logger)
 
     async def authorize(self, request: AuthorizationRequest) -> EgressOutcome:
         started = time.perf_counter()
@@ -120,8 +124,15 @@ class EgressAuthorizer:
         except _Refused as refused:
             decision = refused.decision
             upstream = None
+            if decision.status == 503:
+                self._warnings.unavailable(
+                    route="egress", reason=decision.reason, detail=decision.detail or ""
+                )
         except Exception:
-            _logger.exception("egress authorization failed unexpectedly")
+            _logger.exception(
+                "egress authorization failed unexpectedly",
+                extra={"event_type": "authz.internal_error", "route": "egress"},
+            )
             decision = Decision.deny("internal_error", status=503)
             upstream = None
         self._audit.record(
@@ -153,6 +164,8 @@ class EgressAuthorizer:
             claims = await asyncio.to_thread(self._verifier.verify, token)
         except TokenInvalidError as exc:
             raise _Refused(Decision.deny(exc.reason, status=401)) from exc
+        except TokenVerifierUnavailableError as exc:
+            raise _Refused(unavailable_decision("jwks_unavailable", exc)) from exc
         try:
             return egress_caller_from_claims(claims)
         except EgressCallerError as exc:
@@ -165,13 +178,13 @@ class EgressAuthorizer:
         try:
             return self._targets.get(target_id)
         except EgressTargetUnavailableError as exc:
-            raise _Refused(Decision.deny("target_store_unavailable", status=503)) from exc
+            raise _Refused(unavailable_decision("target_store_unavailable", exc)) from exc
 
     def _current_switches(self) -> KillSwitches:
         try:
             return self._switches.current()
         except KillSwitchUnavailableError as exc:
-            raise _Refused(Decision.deny("kill_switch_unavailable", status=503)) from exc
+            raise _Refused(unavailable_decision("kill_switch_unavailable", exc)) from exc
 
     async def _release(
         self, token: str, caller: EgressCaller, target: EgressTarget, decision_id: str
@@ -184,4 +197,4 @@ class EgressAuthorizer:
         except CredentialRefusedError as exc:
             raise _Refused(Decision.deny("credential_refused", detail=exc.reason[:64])) from exc
         except CredentialUnavailableError as exc:
-            raise _Refused(Decision.deny("credential_unavailable", status=503)) from exc
+            raise _Refused(unavailable_decision("credential_unavailable", exc)) from exc

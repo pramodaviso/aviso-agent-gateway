@@ -1,13 +1,45 @@
+# Python
 .venv/
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+build/
+dist/
 .coverage
+.coverage.*
 coverage.xml
+htmlcov/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.hypothesis/
+.tox/
+
+# Secrets and keys: never committed. Examples live in *.example files.
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.jks
+*.token
 local/certs/
 local/.env
-*.pem
+
+# Generated output: test state, rendered charts, packaged charts, logs
+e2e/state/
+*.tgz
+deploy/charts/*/charts/
+rendered/
+*.log
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+*~
 .DS_Store
+Thumbs.db

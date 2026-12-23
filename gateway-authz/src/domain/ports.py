@@ -27,6 +27,7 @@ __all__ = [
     "TenantPolicyUnavailableError",
     "TokenInvalidError",
     "TokenVerifier",
+    "TokenVerifierUnavailableError",
 ]
 
 
@@ -36,6 +37,10 @@ class TokenInvalidError(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class TokenVerifierUnavailableError(Exception):
+    """The signing keys could not be fetched. Refused as unavailable (503), not as a bad token."""
 
 
 class TenantPolicyUnavailableError(Exception):

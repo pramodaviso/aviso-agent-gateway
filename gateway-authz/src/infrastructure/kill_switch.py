@@ -9,6 +9,7 @@ request fail closed until it is fixed.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -20,6 +21,8 @@ from domain.policy import KillSwitches
 from domain.ports import KillSwitchUnavailableError
 
 __all__ = ["FileKillSwitchSource", "NoKillSwitches"]
+
+_logger = logging.getLogger(__name__)
 
 
 class NoKillSwitches:
@@ -70,7 +73,7 @@ class FileKillSwitchSource:
         try:
             mtime_ns = self._path.stat().st_mtime_ns
         except OSError:
-            self._error = "kill switch file missing"
+            self._fail("kill switch file missing")
             return
         if mtime_ns == self._mtime_ns and self._error is None:
             return
@@ -79,8 +82,34 @@ class FileKillSwitchSource:
                 json.loads(self._path.read_text(encoding="utf-8"))
             )
         except (OSError, ValueError, ValidationError):
-            self._error = "kill switch file invalid"
+            self._fail("kill switch file invalid")
             return
+        if switches != self._switches or self._error is not None:
+            # Who is switched off is operational history: log every change, once. A
+            # warning while anything is switched off, so it stands out.
+            active = switches != KillSwitches()
+            _logger.log(
+                logging.WARNING if active else logging.INFO,
+                "kill switches loaded",
+                extra={
+                    "event_type": "kill_switches.loaded",
+                    "all_traffic": switches.all_traffic,
+                    "tenants": len(switches.tenants),
+                    "clients": len(switches.clients),
+                    "users": len(switches.users),
+                    "tools": len(switches.tools),
+                    "targets": len(switches.targets),
+                },
+            )
         self._switches = switches
         self._mtime_ns = mtime_ns
         self._error = None
+
+    def _fail(self, error: str) -> None:
+        if error != self._error:
+            # Logged once per change; every refused request is in the audit trail.
+            _logger.error(
+                "kill switches unreadable; every request is refused",
+                extra={"event_type": "kill_switches.unavailable", "detail": error},
+            )
+        self._error = error

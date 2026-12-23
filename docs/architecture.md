@@ -71,6 +71,16 @@ How this repository builds the Agent Gateway from the Aviso Agent Platform targe
     with the target id, which the web app turns into "Connect LogicMonitor" (step 1.20).
 15. **Untrusted results.** Every egress response carries `x-aviso-untrusted: true`; the
     chat's taint handling (1.19, 1.26) keys on it.
+16. **Logs to Splunk** through a fluent-bit sidecar in each pod (`logShipping`), as the
+    other services ship theirs, with TLS verified and a disk buffer while Splunk is
+    unreachable. gateway-authz writes one JSON object per line (audit lines with
+    `event: gateway_authz.decision`, application lines with `level`, `logger`,
+    `message`, `event_type`) to stdout and to a file the sidecar tails. agentgateway sends
+    its request logs to the sidecar over OTLP; its own process lines stay on stdout,
+    because its image has no shell to tee them. Tokens are masked in every line. A
+    dependency that stops answering (key set, tenant policy, kill-switch file, broker)
+    is refused with 503, its cause in the audit line's `reason_detail`, and one
+    `dependency.unavailable` warning per cause every 30 s for alerts.
 
 ## Differences from the design to resolve
 
@@ -114,7 +124,7 @@ branches, not merged: auth-service-ms `pramod/gateway-authz-platform-client`, mc
 | mcp-server | `ServiceTokenGuard` takes one client and one scope for GET, PUT and DELETE. Needs a per-method rule: GET also accepts `gateway-authz` + `tenants:read`; PUT/DELETE stay onboarding-only. **Code.** | code | 1.38 |
 | a2a-server (M2) | Add `https://agents-dev.aviso.com/a2a` to `AUTH_AUDIENCE` (already a list). **Settings only**, in dev.yaml and dev-worker.yaml. | setting | 1.39 |
 | api-gatway-ms | Forward the old `/mcp` paths to the gateway with its auth middleware off for them | code | 1.27 |
-| Platform | DNS for `agents-dev.aviso.com` to `dev-shared-alb`; Secrets `agent-gateway-session`, `agent-gateway-authz-client-tls`, `gateway-authz-server-tls`, `gateway-authz-client-key`; ECR repository `dev/gateway-authz` | infra | 1.16 |
+| Platform | DNS for `agents-dev.aviso.com` to `dev-shared-alb`; Secrets `agent-gateway-session`, `agent-gateway-authz-client-tls`, `gateway-authz-server-tls`, `gateway-authz-client-key`, `agent-gateway-splunk-hec` (key `SPLUNK_HEC_TOKEN`, the HEC token the other services use); ECR repository `dev/gateway-authz` | infra | 1.16 |
 
 Until the auth-service-ms and mcp-server code lands, the gateway can still go to dev in
 report mode with `GATEWAY_AUTHZ_POLICY_SOURCE=file` (a mounted policy file) instead of the

@@ -24,10 +24,9 @@ spec:
         aviso.com/pool: {{ $name }}
       annotations:
         # Roll the pods when the config changes.
-        {{- if $pool.templated }}
-        checksum/config: {{ tpl ($.Files.Get $pool.configFile) $ | sha256sum }}
-        {{- else }}
-        checksum/config: {{ $.Files.Get $pool.configFile | sha256sum }}
+        checksum/config: {{ include "agw.poolConfig" (list $ $pool) | sha256sum }}
+        {{- if $.Values.logShipping.enabled }}
+        checksum/fluent-bit: {{ include (print $.Template.BasePath "/fluent-bit.yaml") $ | sha256sum }}
         {{- end }}
         prometheus.io/scrape: "true"
         prometheus.io/port: "15020"
@@ -78,9 +77,10 @@ spec:
           periodSeconds: 10
           failureThreshold: 6
         lifecycle:
+          # Let the load balancer stop sending before the process drains. The native
+          # sleep action: the image is distroless, so an exec of /bin/sh would fail.
           preStop:
-            exec:
-              command: ["/bin/sh", "-c", "sleep 10"]
+            sleep: {seconds: 10}
         resources:
           {{- toYaml $pool.resources | nindent 10 }}
         securityContext:
@@ -91,9 +91,15 @@ spec:
         - {name: config, mountPath: /etc/agent-gateway/config, readOnly: true}
         - {name: authz-tls, mountPath: /etc/agent-gateway/authz-tls, readOnly: true}
         - {name: tmp, mountPath: /tmp}
+      {{- if $.Values.logShipping.enabled }}
+      {{- include "agw.fluentbitContainer" (list $ "agentgateway.yaml" false) | nindent 6 }}
+      {{- end }}
       volumes:
       - name: config
         configMap: {name: agent-gateway-{{ $name }}}
+      {{- if $.Values.logShipping.enabled }}
+      {{- include "agw.fluentbitVolumes" $ | nindent 6 }}
+      {{- end }}
       - name: authz-tls
         secret: {secretName: {{ $.Values.agentgateway.authzClientTlsSecret }}}
       - name: tmp

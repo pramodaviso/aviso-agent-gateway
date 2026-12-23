@@ -1,0 +1,10 @@
+# Kept out of a packaged chart.
+.DS_Store
+.git/
+.gitignore
+*.swp
+*~
+*.tgz
+*.orig
+.idea/
+.vscode/

@@ -157,3 +157,31 @@ ingress:
   className: alb
   annotations: {}
   host: ""
+
+# Logs to Splunk HEC through a fluent-bit sidecar in each pod, as the other services
+# ship theirs. gateway-authz writes its JSON lines (audit and application) to a file on a
+# volume the sidecar tails. agentgateway sends its request (access) logs to the sidecar
+# over OTLP on localhost: its image has no shell, so its stdout cannot be teed to a file.
+# Everything also stays on stdout for kubectl logs.
+logShipping:
+  enabled: false
+  # Named on every gateway-authz line: development, qa or production.
+  environment: development
+  splunk:
+    host: ""
+    port: 443
+    index: ""
+    sourcetype: _json
+    # Secret holding the HEC token, created like the chart's other secrets.
+    tokenSecret:
+      name: agent-gateway-splunk-hec
+      key: SPLUNK_HEC_TOKEN
+    tlsVerify: true
+    # Addresses the sidecars may send to. Empty: any public address on 443.
+    egressCidrs: []
+  fluentbit:
+    image: fluent/fluent-bit:5.2.2@sha256:eea52a2acac36efb36a1c19b14adce3b739ac2fe75aaa1a2cb6947a314db4caa
+    logLevel: info
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {cpu: 200m, memory: 128Mi}
