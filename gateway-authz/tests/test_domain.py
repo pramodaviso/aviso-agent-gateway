@@ -168,8 +168,51 @@ class TestEvaluateA2a:
     def test_v1_alias_same_tenant(self) -> None:
         assert evaluate_a2a(_caller(), KillSwitches(), "/a2a/v1/tenants/acme.com/agents").allowed
 
-    def test_path_without_tenant_is_left_to_the_runtime(self) -> None:
-        assert evaluate_a2a(_caller(), KillSwitches(), "/a2a/agents/x").allowed
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/a2a/.well-known/agent-card.json",
+            "/a2a/v1/.well-known/jwks.json",
+            "/a2a/openapi.json",
+            "/a2a/debug/whoami",
+            "/a2a/demo",
+            "/a2a/demo/fonts/x.woff2",
+            "/a2a/tenants/acme.com/",
+            "/a2a/tenants/acme.com/agents/x?y=1",
+        ],
+    )
+    def test_known_paths_without_a_tenant_are_allowed(self, path: str) -> None:
+        assert evaluate_a2a(_caller(), KillSwitches(), path).allowed
+
+    def test_unknown_path_without_a_tenant_is_refused(self) -> None:
+        decision = evaluate_a2a(_caller(), KillSwitches(), "/a2a/agents/x")
+        assert (decision.allowed, decision.reason, decision.status) == (
+            False,
+            "path_not_allowed",
+            403,
+        )
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/a2a/%74enants/other.com/agents/x",
+            "/a2a/tenants/other%2Ecom/agents/x",
+            "/a2a/tenants%2Fother.com/agents/x",
+            "/a2a//tenants/other.com/agents/x",
+            "/a2a/tenants/acme.com/../other.com/agents/x",
+            "/a2a/./tenants/other.com",
+            "/a2a/tenants/acme.com/..",
+            "/a2a/tenants\\other.com",
+            "/other/tenants/other.com",
+        ],
+    )
+    def test_paths_it_cannot_read_are_refused(self, path: str) -> None:
+        decision = evaluate_a2a(_caller(), KillSwitches(), path)
+        assert (decision.allowed, decision.reason, decision.status) == (
+            False,
+            "invalid_path",
+            400,
+        )
 
     def test_kill_switch(self) -> None:
         switches = KillSwitches(tenants=frozenset({"acme.com"}))

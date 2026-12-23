@@ -77,6 +77,9 @@ class EgressCaller(BaseModel):
     token_id: Annotated[str, Field(min_length=1)]
     expires_at: int
     grant_id: str | None = None
+    # The token's sub, lower-cased, when it differs from ``user`` (target_username).
+    # A user kill switch matches either, as it matches sub on the inbound routes.
+    subject: str | None = None
 
 
 class EgressCallerError(Exception):
@@ -89,7 +92,8 @@ def egress_caller_from_claims(claims: Mapping[str, Any]) -> EgressCaller:
     """Only a user-context token, for one user of one tenant, with a direct actor."""
     if claims.get("token_use") != USER_CONTEXT:
         raise EgressCallerError("invalid_token_use")
-    user = _text(claims.get("target_username")) or _text(claims.get("sub"))
+    subject = _text(claims.get("sub"))
+    user = _text(claims.get("target_username")) or subject
     tenant = _text(claims.get("tenant"))
     act = claims.get("act")
     actor = _text(act.get("client_id")) if isinstance(act, Mapping) else None
@@ -113,6 +117,7 @@ def egress_caller_from_claims(claims: Mapping[str, Any]) -> EgressCaller:
         token_id=token_id,
         expires_at=expires_at,
         grant_id=_text(claims.get("grant_id")),
+        subject=subject.lower() if subject and subject.lower() != user.lower() else None,
     )
 
 
@@ -159,7 +164,9 @@ def _killed(
         return "killed_tenant"
     if caller.client_id in switches.clients:
         return "killed_client"
-    if caller.user in switches.users:
+    if caller.user in switches.users or (
+        caller.subject is not None and caller.subject in switches.users
+    ):
         return "killed_user"
     if target is not None and target.id in switches.targets:
         return "killed_target"

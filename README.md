@@ -68,7 +68,7 @@ web app back end ─► agentgateway egress pool /egress/mcp/<target>
 ```
 cd gateway-authz
 uv sync
-uv run pytest            # 95% coverage gate
+uv run pytest            # 100% coverage gate
 uv run ruff check src tests && uv run mypy src && uv run lint-imports
 ```
 
@@ -78,7 +78,7 @@ Validate the gateway config against the pinned agentgateway schema:
 curl -fsSL https://raw.githubusercontent.com/agentgateway/agentgateway/v1.8.1/schema/config.json -o /tmp/agw-schema.json
 uv run --no-project --with jsonschema --with pyyaml python scripts/validate_gateway_config.py \
   --schema /tmp/agw-schema.json deploy/charts/agent-gateway/files/*.yaml
-helm lint deploy/charts/agent-gateway -f deploy/helm-values/dev.yaml
+helm lint deploy/charts/agent-gateway -f deploy/helm-values/dev.yaml --set gatewayAuthz.image.tag=local
 ```
 
 End-to-end test (needs Docker; leaves nothing running): the pinned agentgateway with the

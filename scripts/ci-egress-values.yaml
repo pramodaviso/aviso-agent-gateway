@@ -6,10 +6,16 @@ pools:
 gatewayEnv:
   EGRESS_AUDIENCE: https://agents.example/egress
 gatewayAuthz:
+  # Rendered only, never deployed: any immutable tag.
+  image:
+    tag: render-only
   egress:
     tokenExchangeUrl: http://auth-internal.example/internal/tokens/exchange
     brokerUrl: https://broker.example:8443
     brokerAudience: https://broker.example
+  egressTo:
+    authServicePodLabels: {app.kubernetes.io/instance: auth-service}
+    brokerPodLabels: {app.kubernetes.io/instance: credential-broker}
 egress:
   callers:
     namespace: dev

@@ -3,7 +3,7 @@
 External authorization for the Aviso Agent Gateway. agentgateway calls it on every MCP
 and A2A request (`/authz/mcp`, `/authz/a2a`, mTLS). It verifies the bearer token, reads the
 caller from it, applies kill switches and the tenant's MCP policy, decides, and writes one
-audit line per decision. In `report` mode it records but refuses nothing.
+audit line per decision. In `report` mode it records every decision but refuses only on kill switches.
 
 | Answer | Meaning |
 | --- | --- |

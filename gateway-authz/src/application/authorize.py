@@ -4,9 +4,11 @@ agentgateway calls gateway-authz before every request on an Agent Gateway route
 (external authorization). This use case verifies the bearer token, works out the
 caller, applies kill switches and the tenant's policy, and records the decision.
 
-In ``report`` mode every decision is recorded but nothing is refused and tools/list is
-not cut. That is the design's report-only period (step 1.38): at most 30 days of
-comparing gateway-authz's decisions with mcp-server's own checks, then ``enforce``.
+In ``report`` mode every decision is recorded and tools/list is not cut, but only the
+denies in ``ALWAYS_ENFORCED`` are applied: the kill switches, which exist only here and
+must work from day one. That is the design's report-only period (step 1.38): at most
+30 days of comparing gateway-authz's decisions with mcp-server's own checks, then
+``enforce``.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import time
 from enum import StrEnum
 from typing import Any, Literal
@@ -35,6 +38,7 @@ from domain.ports import (
 )
 
 __all__ = [
+    "ALWAYS_ENFORCED",
     "AuthorizationRequest",
     "Authorizer",
     "InvalidRpcBodyError",
@@ -45,6 +49,22 @@ __all__ = [
 ]
 
 Route = Literal["mcp", "a2a", "egress"]
+
+_logger = logging.getLogger(__name__)
+
+# Denies applied in report mode too. mcp-server and a2a-server have no kill switches of
+# their own, so recording these without refusing would leave the platform with none.
+ALWAYS_ENFORCED = frozenset(
+    {
+        "killed_all",
+        "killed_tenant",
+        "killed_client",
+        "killed_user",
+        "killed_tool",
+        "killed_target",
+        "kill_switch_unavailable",
+    }
+)
 
 
 class Mode(StrEnum):
@@ -128,7 +148,12 @@ class Authorizer:
         except _Refused as refused:
             decision = refused.decision
             caller = caller or refused.caller
-        enforced = self._mode is Mode.ENFORCE
+        except Exception:
+            _logger.exception("authorization failed unexpectedly")
+            decision = Decision.deny("internal_error", status=503)
+        enforced = self._mode is Mode.ENFORCE or (
+            not decision.allowed and decision.reason in ALWAYS_ENFORCED
+        )
         answer = decision if enforced else Decision.allow(decision.tools)
         self._audit.record(
             AuditEvent(
@@ -204,7 +229,7 @@ def parse_rpc_calls(body: bytes) -> tuple[RpcCall, ...]:
         return ()
     try:
         payload = json.loads(body)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise InvalidRpcBodyError("body is not JSON") from exc
     messages = payload if isinstance(payload, list) else [payload]
     if not messages:
@@ -232,6 +257,9 @@ def _call(method: str, params: Any) -> RpcCall:
     arguments = params.get("arguments")
     digest = None
     if arguments is not None:
-        canonical = json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str)
+        try:
+            canonical = json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str)
+        except (RecursionError, ValueError) as exc:
+            raise InvalidRpcBodyError("arguments cannot be serialised") from exc
         digest = hashlib.sha256(canonical.encode()).hexdigest()
     return RpcCall(method=method, tool=tool, arguments_sha256=digest)

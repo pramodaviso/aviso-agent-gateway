@@ -28,7 +28,14 @@ Route = Literal["mcp", "a2a"]
 
 # /a2a/tenants/<tenant>/... and its /a2a/v1/tenants/<tenant>/... alias (a2a-server's
 # presentation/paths.py and api_v1.py): the tenant this request is addressed to.
-_A2A_TENANT_PATH = re.compile(r"^/a2a/(?:v1/)?tenants/(?P<tenant>[^/?]+)(?:[/?]|$)")
+_A2A_TENANT_PATH = re.compile(r"^/a2a/(?:v1/)?tenants/(?P<tenant>[^/]+)(?:/|$)")
+# a2a-server's public routes that name no tenant (cards.py, system.py, openapi.py,
+# demo.py), with their /a2a/v1 aliases. Any other /a2a path that does not name a tenant
+# is refused: a path this check cannot read must not reach a2a-server unchecked.
+_A2A_TENANTLESS_PATH = re.compile(
+    r"^/a2a/(?:v1/)?(?:\.well-known/agent-card\.json|\.well-known/jwks\.json|openapi\.json"
+    r"|debug/whoami|demo(?:/[^/]+)*)$"
+)
 
 
 class RpcCall(BaseModel):
@@ -53,14 +60,17 @@ class Decision(BaseModel):
     status: int = 200
     # MCP only: the tools the caller may see, after kill switches. None for A2A.
     tools: frozenset[str] | None = None
+    # Audit only, never sent to the client or used as a metric label: what an upstream
+    # said when it refused (bounded text), behind the fixed ``reason``.
+    detail: Annotated[str, Field(max_length=64)] | None = None
 
     @classmethod
     def allow(cls, tools: frozenset[str] | None = None) -> Decision:
         return cls(allowed=True, reason="ok", tools=tools)
 
     @classmethod
-    def deny(cls, reason: str, status: int = 403) -> Decision:
-        return cls(allowed=False, reason=reason, status=status)
+    def deny(cls, reason: str, status: int = 403, detail: str | None = None) -> Decision:
+        return cls(allowed=False, reason=reason, status=status, detail=detail)
 
 
 def kill_switch_reason(caller: Caller, switches: KillSwitches) -> str | None:
@@ -71,7 +81,7 @@ def kill_switch_reason(caller: Caller, switches: KillSwitches) -> str | None:
         return "killed_tenant"
     if caller.client_id in switches.clients:
         return "killed_client"
-    if caller.user is not None and caller.user in switches.users:
+    if caller.user is not None and caller.user.lower() in switches.users:
         return "killed_user"
     return None
 
@@ -113,10 +123,30 @@ def evaluate_a2a(caller: Caller, switches: KillSwitches, path: str) -> Decision:
     killed = kill_switch_reason(caller, switches)
     if killed is not None:
         return Decision.deny(killed)
-    match = _A2A_TENANT_PATH.match(path)
-    if match is not None and match.group("tenant") != caller.tenant:
+    route = path.split("?", 1)[0]
+    if not _plain_path(route):
+        return Decision.deny("invalid_path", status=400)
+    match = _A2A_TENANT_PATH.match(route)
+    if match is None:
+        if _A2A_TENANTLESS_PATH.match(route):
+            return Decision.allow()
+        return Decision.deny("path_not_allowed")
+    if match.group("tenant") != caller.tenant:
         return Decision.deny("tenant_mismatch")
     return Decision.allow()
+
+
+def _plain_path(path: str) -> bool:
+    """No encoding, empty or dot segments: the path a2a-server routes is the one checked.
+
+    Percent-encoding is refused outright rather than decoded: a server that decodes once
+    more than this check would otherwise route a different path (``%74enants``, ``%2F``).
+    """
+    if not path.startswith("/a2a/") or "%" in path or "\\" in path:
+        return False
+    segments = path.split("/")[1:]
+    # A trailing slash leaves one empty last segment; an empty one anywhere else is "//".
+    return "" not in segments[:-1] and not {".", ".."} & set(segments)
 
 
 def _tenant_refusal(caller: Caller, policy: TenantPolicy) -> str | None:

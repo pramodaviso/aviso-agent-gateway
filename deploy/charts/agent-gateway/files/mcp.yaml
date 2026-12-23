@@ -44,12 +44,22 @@ binds:
     routes:
     # RFC 9728 protected-resource metadata for /mcp. It names auth-service-ms as the
     # authorization server. No extAuthz here: clients fetch it before they have a token.
+    # GET (and the CORS preflight) only: the route has an MCP backend, so any other method
+    # must match no route at all rather than reach mcp-server without gateway-authz.
     - name: mcp-resource-metadata
       matches:
       - path:
           exact: /.well-known/oauth-protected-resource/mcp
+        method: GET
       - path:
           exact: /.well-known/oauth-protected-resource
+        method: GET
+      - path:
+          exact: /.well-known/oauth-protected-resource/mcp
+        method: OPTIONS
+      - path:
+          exact: /.well-known/oauth-protected-resource
+        method: OPTIONS
       backends:
       - mcp:
           targets:
@@ -107,6 +117,17 @@ binds:
             resource: ${MCP_RESOURCE_URL}
             scopesSupported: [mcp:read, mcp:tools]
             bearerMethodsSupported: [header]
+        # Per-replica limits ahead of gateway-authz and the product server: one bucket per
+        # user (sub; tokens without one share a bucket), and a ceiling for the replica.
+        # Exceeding either answers 429. mcp-server keeps the tenant's own quotas.
+        localRateLimit:
+        - key: jwt.sub
+          maxTokens: 200
+          tokensPerFill: 10
+          fillInterval: 1s
+        - maxTokens: 2000
+          tokensPerFill: 1000
+          fillInterval: 1s
         # gateway-authz decides every request. It gets the bearer token (and verifies it
         # again), the MCP session headers and the JSON-RPC body, and answers:
         #   200 {"filter": bool, "tools": [...]}  allow; tools/list is cut to `tools`
