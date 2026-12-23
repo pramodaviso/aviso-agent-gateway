@@ -12,7 +12,7 @@ from typing import Any
 
 import jwt
 
-from domain.ports import TokenInvalidError
+from domain.ports import TokenInvalidError, TokenVerifierUnavailableError
 
 __all__ = ["JwksTokenVerifier", "StaticKeyTokenVerifier"]
 
@@ -56,6 +56,8 @@ class _BaseVerifier:
             raise TokenInvalidError("wrong_audience") from exc
         except jwt.InvalidIssuerError as exc:
             raise TokenInvalidError("wrong_issuer") from exc
+        except jwt.PyJWKClientConnectionError as exc:
+            raise TokenVerifierUnavailableError(type(exc.__cause__ or exc).__name__) from exc
         except jwt.PyJWKClientError as exc:
             raise TokenInvalidError("unknown_signing_key") from exc
         except jwt.PyJWTError as exc:

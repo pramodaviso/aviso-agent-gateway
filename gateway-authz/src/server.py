@@ -24,6 +24,7 @@ from infrastructure.credentials import BrokerClient, BrokerCredentialSource, Tok
 from infrastructure.egress_targets import FileEgressTargetSource
 from infrastructure.jwt_verifier import JwksTokenVerifier
 from infrastructure.kill_switch import FileKillSwitchSource, NoKillSwitches
+from infrastructure.logging_setup import configure_logging
 from infrastructure.service_token import PrivateKeyJwtTokenProvider
 from infrastructure.settings import Settings
 from infrastructure.tenant_policy import (
@@ -35,9 +36,27 @@ from presentation.app import build_authz_app, build_ops_app
 
 __all__ = ["main", "serve"]
 
+_logger = logging.getLogger(__name__)
+
 
 async def serve(settings: Settings) -> None:
-    logging.basicConfig(level=settings.log_level.upper())
+    configure_logging(
+        level=settings.log_level,
+        service="gateway-authz",
+        environment=settings.environment,
+        log_file=settings.log_file,
+        max_bytes=settings.log_file_max_mb * 1024 * 1024,
+    )
+    _logger.info(
+        "gateway-authz starting",
+        extra={
+            "event_type": "service.start",
+            "mode": settings.mode.value,
+            "policy_source": settings.policy_source,
+            "egress_enabled": settings.egress_enabled,
+            "tls_enabled": settings.tls_enabled,
+        },
+    )
     registry = CollectorRegistry()
     async with AsyncExitStack() as stack:
         http = await stack.enter_async_context(
@@ -79,10 +98,16 @@ async def serve(settings: Settings) -> None:
                 host=settings.host,
                 port=settings.ops_port,
                 log_level="warning",
+                # Keep uvicorn from installing its own handlers: its lines go through
+                # the JSON formatter like every other.
+                log_config=None,
                 access_log=False,
             )
         )
-        await asyncio.gather(authz.serve(), ops.serve())
+        try:
+            await asyncio.gather(authz.serve(), ops.serve())
+        finally:
+            _logger.info("gateway-authz stopped", extra={"event_type": "service.stop"})
 
 
 def _policy_source(settings: Settings, http: httpx.AsyncClient) -> TenantPolicySource:
@@ -171,13 +196,25 @@ def _authz_config(
         host=settings.host,
         port=settings.port,
         log_level="warning",
+        log_config=None,
         access_log=False,
         **tls,  # type: ignore[arg-type]
     )
 
 
 def main() -> None:  # pragma: no cover - process entry point
-    asyncio.run(serve(Settings()))
+    # JSON from the first line: a settings error is logged like everything else.
+    configure_logging(level="INFO", service="gateway-authz", environment="unknown")
+    try:
+        settings = Settings()
+    except ValueError:
+        _logger.exception("invalid settings", extra={"event_type": "service.start_failed"})
+        raise SystemExit(2) from None
+    try:
+        asyncio.run(serve(settings))
+    except Exception:
+        _logger.exception("gateway-authz failed", extra={"event_type": "service.crashed"})
+        raise
 
 
 if __name__ == "__main__":  # pragma: no cover

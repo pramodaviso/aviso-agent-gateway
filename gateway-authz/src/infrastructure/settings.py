@@ -85,7 +85,13 @@ class Settings(BaseSettings):
     # Health, readiness and metrics, plain HTTP, never in the Service.
     ops_port: Annotated[int, Field(gt=0, lt=65536)] = 9100
 
-    log_level: str = "INFO"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    # Also write every log line here, for the fluent-bit sidecar that ships it to Splunk
+    # (the chart sets it with logShipping.enabled). Empty: stdout only.
+    log_file: str = ""
+    log_file_max_mb: Annotated[int, Field(ge=1, le=1024)] = 50
+    # Named on every log line, so Splunk can tell dev, qa and prod apart.
+    environment: str = "development"
 
     @property
     def audiences(self) -> tuple[str, ...]:

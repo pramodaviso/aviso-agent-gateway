@@ -73,6 +73,8 @@ jobs:
             $(scripts/render_gateway_configs.sh /tmp/agw-configs)
       - name: Validate with the pinned agentgateway binary
         run: scripts/validate_with_agentgateway.sh "$AGENTGATEWAY_VERSION"
+      - name: Validate the fluent-bit sidecar configs (logs to Splunk)
+        run: scripts/validate_fluent_bit.sh
       - name: Helm lint and render
         run: |
           tag="--set gatewayAuthz.image.tag=$RENDER_IMAGE_TAG"

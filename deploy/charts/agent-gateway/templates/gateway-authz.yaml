@@ -27,6 +27,9 @@ spec:
         app.kubernetes.io/name: gateway-authz
       annotations:
         checksum/egress-targets: {{ toJson .Values.egress.targets | sha256sum }}
+        {{- if .Values.logShipping.enabled }}
+        checksum/fluent-bit: {{ include (print $.Template.BasePath "/fluent-bit.yaml") . | sha256sum }}
+        {{- end }}
         prometheus.io/scrape: "true"
         prometheus.io/port: "9100"
         prometheus.io/path: /metrics
@@ -54,6 +57,12 @@ spec:
         - {name: ops, containerPort: 9100}
         env:
         - {name: GATEWAY_AUTHZ_MODE, value: {{ .Values.gatewayAuthz.mode | quote }}}
+        - {name: GATEWAY_AUTHZ_ENVIRONMENT, value: {{ .Values.logShipping.environment | quote }}}
+        {{- if .Values.logShipping.enabled }}
+        # The same JSON lines as stdout, for the fluent-bit sidecar to ship to Splunk.
+        - {name: GATEWAY_AUTHZ_LOG_FILE, value: /var/log/app/gateway-authz.log}
+        - {name: GATEWAY_AUTHZ_LOG_FILE_MAX_MB, value: "50"}
+        {{- end }}
         - {name: GATEWAY_AUTHZ_AUTH_ISSUER, value: {{ .Values.gatewayEnv.AUTH_ISSUER | quote }}}
         - {name: GATEWAY_AUTHZ_AUTH_JWKS_URL, value: {{ .Values.gatewayEnv.AUTH_JWKS_URL | quote }}}
         - name: GATEWAY_AUTHZ_ACCEPTED_AUDIENCES
@@ -100,6 +109,12 @@ spec:
         - {name: egress-targets, mountPath: /etc/gateway-authz/egress-targets, readOnly: true}
         - {name: broker-tls, mountPath: /etc/gateway-authz/broker-tls, readOnly: true}
         {{- end }}
+        {{- if .Values.logShipping.enabled }}
+        - {name: app-logs, mountPath: /var/log/app}
+        {{- end }}
+      {{- if .Values.logShipping.enabled }}
+      {{- include "agw.fluentbitContainer" (list . "gateway-authz.yaml" true) | nindent 6 }}
+      {{- end }}
       volumes:
       - name: tls
         secret: {secretName: {{ .Values.gatewayAuthz.serverTlsSecret }}}
@@ -112,6 +127,12 @@ spec:
         configMap: {name: gateway-authz-egress-targets}
       - name: broker-tls
         secret: {secretName: {{ .Values.gatewayAuthz.egress.brokerClientTlsSecret }}}
+      {{- end }}
+      {{- if .Values.logShipping.enabled }}
+      # Three files of at most 50 MB (rotated by gateway-authz), shared with fluent-bit.
+      - name: app-logs
+        emptyDir: {sizeLimit: 256Mi}
+      {{- include "agw.fluentbitVolumes" . | nindent 6 }}
       {{- end }}
 ---
 apiVersion: v1

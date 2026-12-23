@@ -46,3 +46,11 @@ ingress:
     alb.ingress.kubernetes.io/healthcheck-port: "15021"
     alb.ingress.kubernetes.io/healthcheck-path: "/healthz/ready"
     alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=300
+
+# Logs to Splunk, index ms-prod, as the other services in prod.
+logShipping:
+  enabled: true
+  environment: production
+  splunk:
+    host: http-inputs-aviso.splunkcloud.com
+    index: ms-prod

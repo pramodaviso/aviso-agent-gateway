@@ -9,11 +9,7 @@ metadata:
     {{- include "agw.labels" $ | nindent 4 }}
 data:
   config.yaml: |-
-{{- if $pool.templated }}
-{{ tpl ($.Files.Get $pool.configFile) $ | indent 4 }}
-{{- else }}
-{{ $.Files.Get $pool.configFile | indent 4 }}
-{{- end }}
+{{ include "agw.poolConfig" (list $ $pool) | indent 4 }}
 {{- end }}
 {{- end }}
 ---

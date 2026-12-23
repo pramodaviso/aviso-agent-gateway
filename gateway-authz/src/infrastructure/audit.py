@@ -1,25 +1,28 @@
 """Where decisions go: a JSON audit line per decision, and Prometheus metrics.
 
-The audit line is written to stdout; fluent-bit ships it to Splunk as for the other
-services. It names the caller and the tool, never the token or the tool arguments
-(only their SHA-256, so a later investigation can match a known payload).
+The audit line goes through the process's logging (``logging_setup``): stdout, and the
+file the fluent-bit sidecar ships to Splunk. It names the caller and the tool, never the
+token or the tool arguments (only their SHA-256, so a later investigation can match a
+known payload).
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import sys
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from typing import Any
 
 from prometheus_client import CollectorRegistry, Counter, Histogram
 
 from domain.ports import AuditEvent, AuditSink
+from infrastructure.logging_setup import AUDIT_LINE
 
 __all__ = ["FanOutAuditSink", "JsonLogAuditSink", "MetricsAuditSink", "audit_record"]
 
 _logger = logging.getLogger(__name__)
+_audit_logger = logging.getLogger("gateway_authz.audit")
 
 
 def audit_record(event: AuditEvent) -> dict[str, Any]:
@@ -27,6 +30,8 @@ def audit_record(event: AuditEvent) -> dict[str, Any]:
     caller = event.caller
     egress = event.egress_caller
     record: dict[str, Any] = {
+        "time": datetime.now(UTC).isoformat(timespec="milliseconds"),
+        "service": "gateway-authz",
         "event": "gateway_authz.decision",
         "route": event.route,
         "mode": event.mode,
@@ -69,16 +74,25 @@ def audit_record(event: AuditEvent) -> dict[str, Any]:
 
 
 class JsonLogAuditSink:
+    """One JSON line per decision. ``stream`` writes there instead of to logging (tests)."""
+
     def __init__(self, stream: Any = None) -> None:
-        self._stream = stream or sys.stdout
+        self._stream = stream
 
     def record(self, event: AuditEvent) -> None:
         try:
-            self._stream.write(json.dumps(audit_record(event), separators=(",", ":")) + "\n")
+            line = json.dumps(audit_record(event), separators=(",", ":"), default=str)
+            if self._stream is None:
+                _audit_logger.info("decision", extra={AUDIT_LINE: line})
+                return
+            self._stream.write(line + "\n")
             self._stream.flush()
-        except (OSError, ValueError):
-            # Losing an audit line must not turn into an allow or a crash; it is counted.
-            _logger.exception("audit write failed")
+        except (OSError, ValueError, TypeError):
+            # Losing an audit line must not turn into an allow or a crash; it is logged.
+            _logger.exception(
+                "audit write failed",
+                extra={"event_type": "audit.write_failed", "route": event.route},
+            )
 
 
 class MetricsAuditSink:

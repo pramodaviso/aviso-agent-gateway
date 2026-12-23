@@ -1,0 +1,42 @@
+{{- if .Values.logShipping.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-gateway-fluent-bit
+  labels:
+    {{- include "agw.labels" . | nindent 4 }}
+data:
+  # gateway-authz: tail the JSON lines it writes (audit and application logs).
+  gateway-authz.yaml: |-
+    {{- include "agw.fluentbitService" . | nindent 4 }}
+    env:
+      LOG_SOURCE: gateway-authz
+    parsers:
+    - name: json_lines
+      format: json
+    pipeline:
+      inputs:
+      - name: tail
+        path: /var/log/app/*.log
+        db: /fluent-bit/buffer/tail.db
+        parser: json_lines
+        read_from_head: true
+        refresh_interval: 5
+        rotate_wait: 10
+        skip_long_lines: "on"
+        mem_buf_limit: 16M
+        storage.type: filesystem
+    {{- include "agw.fluentbitOutput" . | nindent 4 }}
+  # agentgateway: request logs it exports over OTLP/HTTP to localhost.
+  agentgateway.yaml: |-
+    {{- include "agw.fluentbitService" . | nindent 4 }}
+    env:
+      LOG_SOURCE: agentgateway
+    pipeline:
+      inputs:
+      - name: opentelemetry
+        listen: 127.0.0.1
+        port: 4318
+        storage.type: filesystem
+    {{- include "agw.fluentbitOutput" . | nindent 4 }}
+{{- end }}

@@ -23,6 +23,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from application._warnings import DependencyWarnings
 from domain.caller import Caller, CallerError, caller_from_claims
 from domain.evaluation import Decision, RpcCall, evaluate_a2a, evaluate_mcp
 from domain.policy import KillSwitches
@@ -35,6 +36,7 @@ from domain.ports import (
     TenantPolicyUnavailableError,
     TokenInvalidError,
     TokenVerifier,
+    TokenVerifierUnavailableError,
 )
 
 __all__ = [
@@ -46,6 +48,7 @@ __all__ = [
     "Outcome",
     "bearer_token",
     "parse_rpc_calls",
+    "unavailable_decision",
 ]
 
 Route = Literal["mcp", "a2a", "egress"]
@@ -129,6 +132,7 @@ class Authorizer:
         self._switches = switches
         self._audit = audit
         self._mode = mode
+        self._warnings = DependencyWarnings(_logger)
 
     @property
     def mode(self) -> Mode:
@@ -148,8 +152,15 @@ class Authorizer:
         except _Refused as refused:
             decision = refused.decision
             caller = caller or refused.caller
+            if decision.status == 503:
+                self._warnings.unavailable(
+                    route=request.route, reason=decision.reason, detail=decision.detail or ""
+                )
         except Exception:
-            _logger.exception("authorization failed unexpectedly")
+            _logger.exception(
+                "authorization failed unexpectedly",
+                extra={"event_type": "authz.internal_error", "route": request.route},
+            )
             decision = Decision.deny("internal_error", status=503)
         enforced = self._mode is Mode.ENFORCE or (
             not decision.allowed and decision.reason in ALWAYS_ENFORCED
@@ -181,6 +192,8 @@ class Authorizer:
             claims = await asyncio.to_thread(self._verifier.verify, token)
         except TokenInvalidError as exc:
             raise _Refused(Decision.deny(exc.reason, status=401)) from exc
+        except TokenVerifierUnavailableError as exc:
+            raise _Refused(unavailable_decision("jwks_unavailable", exc)) from exc
         try:
             return caller_from_claims(claims)
         except CallerError as exc:
@@ -192,14 +205,19 @@ class Authorizer:
         try:
             policy = await self._policies.load(caller.tenant)
         except TenantPolicyUnavailableError as exc:
-            raise _Refused(Decision.deny("tenant_store_unavailable", status=503)) from exc
+            raise _Refused(unavailable_decision("tenant_store_unavailable", exc)) from exc
         return evaluate_mcp(caller, policy, switches, calls)
 
     def _current_switches(self) -> KillSwitches:
         try:
             return self._switches.current()
         except KillSwitchUnavailableError as exc:
-            raise _Refused(Decision.deny("kill_switch_unavailable", status=503)) from exc
+            raise _Refused(unavailable_decision("kill_switch_unavailable", exc)) from exc
+
+
+def unavailable_decision(reason: str, exc: Exception) -> Decision:
+    """503 with the cause kept for the audit line and the warning, never for the client."""
+    return Decision.deny(reason, status=503, detail=(str(exc) or type(exc).__name__)[:64])
 
 
 def bearer_token(authorization: str | None) -> str | None:

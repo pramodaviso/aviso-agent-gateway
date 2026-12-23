@@ -1,0 +1,8 @@
+# Only pyproject.toml, uv.lock, README.md and src/ are copied into the image; keep
+# everything else (and anything secret) out of the build context.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+src/**/__pycache__/
