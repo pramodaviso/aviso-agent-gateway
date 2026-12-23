@@ -5,10 +5,17 @@ pools:
 gatewayEnv:
   EGRESS_AUDIENCE: http://localhost:18090/egress
 gatewayAuthz:
+  # Rendered only, never deployed: any immutable tag.
+  image:
+    repository: gateway-authz
+    tag: render-only
   egress:
     tokenExchangeUrl: http://upstreams:9100/internal/tokens/exchange
     brokerUrl: http://upstreams:9100
     brokerAudience: https://broker.e2e
+  egressTo:
+    authServicePodLabels: {app: upstreams}
+    brokerPodLabels: {app: upstreams}
 egress:
   callers:
     namespace: e2e

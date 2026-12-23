@@ -108,7 +108,10 @@ class CachedTenantPolicySource:
     """Caches each tenant's answer, including "no policy", for ``ttl_seconds``.
 
     One read per tenant at a time: concurrent requests for a tenant whose entry expired
-    wait for the same read instead of each calling mcp-server.
+    wait for the same read instead of each calling mcp-server. A failed read is
+    remembered for ``failure_seconds``, so during an outage the requests queued behind
+    it are refused at once instead of retrying one after another; a failure is never
+    served as a policy.
     """
 
     def __init__(
@@ -118,29 +121,47 @@ class CachedTenantPolicySource:
         ttl_seconds: float,
         clock: Callable[[], float] = time.monotonic,
         max_entries: int = 10_000,
+        failure_seconds: float = 1.0,
     ) -> None:
         self._inner = inner
         self._ttl = ttl_seconds
         self._clock = clock
         self._max_entries = max_entries
+        self._failure_seconds = failure_seconds
         self._entries: dict[str, tuple[float, TenantPolicy | None]] = {}
+        self._failed_until: dict[str, float] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
     async def load(self, tenant: str) -> TenantPolicy | None:
         cached = self._fresh(tenant)
         if cached is not None:
             return cached[1]
+        self._raise_if_recently_failed(tenant)
         lock = self._locks.setdefault(tenant, asyncio.Lock())
         async with lock:
             cached = self._fresh(tenant)
             if cached is not None:
                 return cached[1]
-            policy = await self._inner.load(tenant)
+            self._raise_if_recently_failed(tenant)
+            try:
+                policy = await self._inner.load(tenant)
+            except TenantPolicyUnavailableError:
+                if self._failure_seconds > 0:
+                    if len(self._failed_until) >= self._max_entries:
+                        self._failed_until.clear()
+                    self._failed_until[tenant] = self._clock() + self._failure_seconds
+                raise
+            self._failed_until.pop(tenant, None)
             if self._ttl > 0:
                 if len(self._entries) >= self._max_entries:
                     self._entries.clear()
                 self._entries[tenant] = (self._clock() + self._ttl, policy)
             return policy
+
+    def _raise_if_recently_failed(self, tenant: str) -> None:
+        until = self._failed_until.get(tenant)
+        if until is not None and until > self._clock():
+            raise TenantPolicyUnavailableError("tenant policy read failed moments ago")
 
     def _fresh(self, tenant: str) -> tuple[float, TenantPolicy | None] | None:
         entry = self._entries.get(tenant)

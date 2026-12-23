@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -270,7 +271,43 @@ class TestCachedTenantPolicySource:
         with pytest.raises(TenantPolicyUnavailableError):
             await cached.load("acme.com")
         inner.fail = False
+        clock.now += 1
         assert await cached.load("acme.com") is not None
+
+    async def test_a_failure_refuses_the_queue_at_once(self) -> None:
+        # During an outage the requests behind a failed read do not each retry it.
+        inner, clock = CountingSource(), Clock()
+        cached = CachedTenantPolicySource(inner, ttl_seconds=30, clock=clock)
+        inner.fail = True
+        results = await asyncio.gather(
+            *(cached.load("acme.com") for _ in range(20)), return_exceptions=True
+        )
+        assert all(isinstance(r, TenantPolicyUnavailableError) for r in results)
+        assert inner.calls == 1
+        clock.now += 0.5
+        with pytest.raises(TenantPolicyUnavailableError):
+            await cached.load("acme.com")
+        assert inner.calls == 1
+        # Another tenant is unaffected, and the failure is never served as a policy.
+        inner.fail = False
+        assert await cached.load("none.com") is None
+        clock.now += 1
+        assert await cached.load("acme.com") is not None
+        assert inner.calls == 3
+
+    async def test_failure_memory_can_be_off_and_is_bounded(self) -> None:
+        inner, clock = CountingSource(), Clock()
+        off = CachedTenantPolicySource(inner, ttl_seconds=30, clock=clock, failure_seconds=0)
+        inner.fail = True
+        for _ in range(2):
+            with pytest.raises(TenantPolicyUnavailableError):
+                await off.load("acme.com")
+        assert inner.calls == 2
+        small = CachedTenantPolicySource(inner, ttl_seconds=30, clock=clock, max_entries=1)
+        for tenant in ("a.com", "b.com"):
+            with pytest.raises(TenantPolicyUnavailableError):
+                await small.load(tenant)
+        assert inner.calls == 4
 
     async def test_zero_ttl_and_bounded_size(self) -> None:
         inner = CountingSource()

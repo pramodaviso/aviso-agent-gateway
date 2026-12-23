@@ -35,6 +35,7 @@ def audit_record(event: AuditEvent) -> dict[str, Any]:
         # In report mode a deny is recorded but not applied.
         "would_deny": (not event.decision.allowed) and not event.enforced,
         "reason": event.decision.reason,
+        "reason_detail": event.decision.detail,
         "status": event.decision.status,
         "latency_ms": event.latency_ms,
         "http_method": event.http_method,

@@ -38,7 +38,9 @@ How this repository builds the Agent Gateway from the Aviso Agent Platform targe
    denies on any store error; `mcpAuthorization` uses `require`, so a missing tool list hides
    tools instead of showing them.
 8. **Report mode first.** `gatewayAuthz.mode: report` records `would_deny` audit lines and
-   refuses nothing, for at most 30 days, then `enforce`.
+   refuses nothing except the kill switches, for at most 30 days, then `enforce`. Kill
+   switches (and an unreadable kill-switch file) always refuse: mcp-server and a2a-server
+   have none of their own. The mode is a required setting.
 9. **mTLS between agentgateway and gateway-authz**, plus a NetworkPolicy that admits only
    agentgateway pods. Health and metrics are on a separate pod-only port, because probes
    cannot present a client certificate.
@@ -64,7 +66,8 @@ How this repository builds the Agent Gateway from the Aviso Agent Platform targe
 13. **Egress always enforces.** Report mode applies to inbound routes only: an outbound
     call that should have been refused cannot be taken back.
 14. **Fixed refusals.** A deny names its reason in `error_description` and
-    `x-aviso-refusal`; a missing or expired connection is `error: connect_required` (403)
+    `x-aviso-refusal`, from a fixed list (an upstream's own wording goes only to the audit
+    line's `reason_detail`); a missing or expired connection is `error: connect_required` (403)
     with the target id, which the web app turns into "Connect LogicMonitor" (step 1.20).
 15. **Untrusted results.** Every egress response carries `x-aviso-untrusted: true`; the
     chat's taint handling (1.19, 1.26) keys on it.

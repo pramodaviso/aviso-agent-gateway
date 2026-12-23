@@ -5,7 +5,7 @@ name: Checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [master]
 
 permissions:
   contents: read
@@ -13,6 +13,9 @@ permissions:
 env:
   # Keep in step with deploy/charts/agent-gateway/Chart.yaml appVersion.
   AGENTGATEWAY_VERSION: v1.8.1
+  HELM_VERSION: v4.3.3
+  # Rendered only, never deployed: the release pipeline sets the real (git SHA) tag.
+  RENDER_IMAGE_TAG: render-only
 
 jobs:
   gateway-authz:
@@ -22,8 +25,8 @@ jobs:
       run:
         working-directory: gateway-authz
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           version: "0.13.8"
           python-version: "3.12"
@@ -48,8 +51,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           version: "0.13.8"
           python-version: "3.12"
@@ -59,7 +62,9 @@ jobs:
           # The tag under agentgateway.image, however many comment lines sit above it.
           image=$(awk '/^agentgateway:/{f=1;next} f&&/^[^ #]/{f=0} f&&/^ +tag:/{print $2; exit}' deploy/charts/agent-gateway/values.yaml)
           test "$chart" = "$AGENTGATEWAY_VERSION" && test "$image" = "$AGENTGATEWAY_VERSION"
-      - uses: azure/setup-helm@v5
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
       - name: Validate against the pinned release's schema
         run: |
           curl -fsSL "https://raw.githubusercontent.com/agentgateway/agentgateway/${AGENTGATEWAY_VERSION}/schema/config.json" -o /tmp/agentgateway-config-schema.json
@@ -70,10 +75,18 @@ jobs:
         run: scripts/validate_with_agentgateway.sh "$AGENTGATEWAY_VERSION"
       - name: Helm lint and render
         run: |
-          helm lint deploy/charts/agent-gateway -f deploy/helm-values/dev.yaml
+          tag="--set gatewayAuthz.image.tag=$RENDER_IMAGE_TAG"
+          helm lint deploy/charts/agent-gateway -f deploy/helm-values/dev.yaml $tag
           helm lint deploy/charts/agent-gateway -f deploy/helm-values/dev.yaml -f scripts/ci-egress-values.yaml
           for env in dev prod; do
-            helm template agw deploy/charts/agent-gateway -f deploy/helm-values/$env.yaml > /dev/null
+            helm template agw deploy/charts/agent-gateway -f deploy/helm-values/$env.yaml $tag > /dev/null
+          done
+      - name: The chart refuses a mutable gateway-authz image
+        run: |
+          for bad in "" "--set gatewayAuthz.image.tag=latest"; do
+            if helm template agw deploy/charts/agent-gateway -f deploy/helm-values/prod.yaml $bad > /dev/null 2>&1; then
+              echo "::error::rendered with a mutable or missing gateway-authz tag ($bad)"; exit 1
+            fi
           done
 
   e2e:
@@ -83,10 +96,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           version: "0.13.8"
           python-version: "3.12"
-      - uses: azure/setup-helm@v5
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ env.HELM_VERSION }}
       - run: e2e/run.sh

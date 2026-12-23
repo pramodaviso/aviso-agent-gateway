@@ -47,7 +47,7 @@ spec:
             app.kubernetes.io/name: gateway-authz
       containers:
       - name: gateway-authz
-        image: "{{ .Values.gatewayAuthz.image.repository }}:{{ .Values.gatewayAuthz.image.tag }}"
+        image: {{ include "agw.authzImage" . | quote }}
         imagePullPolicy: {{ .Values.gatewayAuthz.image.pullPolicy }}
         ports:
         - {name: authz, containerPort: 8443}

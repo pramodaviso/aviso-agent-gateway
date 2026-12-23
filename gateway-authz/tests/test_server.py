@@ -14,6 +14,7 @@ from server import _authz_config, _policy_source
 
 def _settings(**overrides: Any) -> Settings:
     values: dict[str, Any] = {
+        "mode": "enforce",
         "auth_issuer": "https://auth.test/",
         "accepted_audiences": "https://agents.test/mcp, https://api-gateway.test/mcp",
         "policy_source": "file",
@@ -31,7 +32,7 @@ class TestSettings:
         assert settings.algorithms == ("RS256",)
         assert settings.jwks_url == "https://auth.test/.well-known/jwks.json"
         assert _settings(auth_jwks_url="https://k/jwks").jwks_url == "https://k/jwks"
-        assert settings.mode.value == "report"
+        assert _settings(mode="report").mode.value == "report"
 
     def test_missing_settings_are_named(self) -> None:
         with pytest.raises(ValueError, match="GATEWAY_AUTHZ_MCP_SERVER_INTERNAL_URL"):
@@ -40,6 +41,17 @@ class TestSettings:
             _settings(policy_file="")
         with pytest.raises(ValueError, match="GATEWAY_AUTHZ_TLS_CERT_FILE"):
             _settings(tls_enabled=True)
+
+    def test_mode_is_required(self) -> None:
+        values = {
+            "auth_issuer": "https://auth.test/",
+            "accepted_audiences": "https://agents.test/mcp",
+            "policy_source": "file",
+            "policy_file": "/tmp/p.json",
+            "tls_enabled": False,
+        }
+        with pytest.raises(ValueError, match="mode"):
+            Settings(**values)
 
     def test_alg_none_refused(self) -> None:
         with pytest.raises(ValueError, match="none"):

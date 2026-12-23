@@ -12,9 +12,11 @@ from application.authorize import (
     Authorizer,
     InvalidRpcBodyError,
     Mode,
+    _call,
     parse_rpc_calls,
 )
 from conftest import AUDIENCE, ISSUER, LEGACY_AUDIENCE, FakePolicies, FakeSwitches, RecordingAudit
+from domain.policy import KillSwitches
 from infrastructure.jwt_verifier import StaticKeyTokenVerifier
 
 
@@ -218,6 +220,74 @@ class TestReport:
         assert audit.events[-1].decision.reason == "missing_token"
         assert build(Mode.REPORT).mode is Mode.REPORT
 
+    @pytest.mark.parametrize(
+        ("switches_on", "reason"),
+        [
+            (KillSwitches(all_traffic=True), "killed_all"),
+            (KillSwitches(tenants=frozenset({"acme.com"})), "killed_tenant"),
+            (KillSwitches(clients=frozenset({"claude"})), "killed_client"),
+            (KillSwitches(users=frozenset({"REP@ACME.COM"})), "killed_user"),
+            (KillSwitches(tools=frozenset({"get_deal"})), "killed_tool"),
+        ],
+    )
+    async def test_kill_switches_apply_in_report_mode(
+        self,
+        *,
+        build: Callable[[Mode], Authorizer],
+        make_token: Callable[..., str],
+        switches: FakeSwitches,
+        audit: RecordingAudit,
+        switches_on: KillSwitches,
+        reason: str,
+    ) -> None:
+        # mcp-server has no kill switches: recording them without refusing would leave none.
+        switches.switches = switches_on
+        outcome = await build(Mode.REPORT).authorize(
+            _request(make_token(), _body(_tool_call("get_deal")))
+        )
+        assert (outcome.answer.allowed, outcome.answer.reason) == (False, reason)
+        assert audit.events[-1].enforced
+
+    async def test_unreadable_kill_switches_refuse_in_report_mode(
+        self,
+        build: Callable[[Mode], Authorizer],
+        make_token: Callable[..., str],
+        switches: FakeSwitches,
+    ) -> None:
+        switches.unavailable = True
+        for route, path in (("mcp", "/mcp"), ("a2a", "/a2a/tenants/acme.com/agents/x")):
+            outcome = await build(Mode.REPORT).authorize(
+                _request(make_token(), route=route, path=path)
+            )
+            assert (outcome.answer.allowed, outcome.answer.reason) == (
+                False,
+                "kill_switch_unavailable",
+            )
+
+
+class TestUnexpectedErrors:
+    async def test_fail_closed_and_audited(
+        self,
+        build: Callable[[Mode], Authorizer],
+        make_token: Callable[..., str],
+        policies: FakePolicies,
+        audit: RecordingAudit,
+    ) -> None:
+        async def broken(tenant: str) -> None:
+            raise RuntimeError("bug")
+
+        policies.load = broken  # type: ignore[method-assign]
+        body = _body(_tool_call("x"))
+        enforced = await build(Mode.ENFORCE).authorize(_request(make_token(), body))
+        assert (enforced.answer.allowed, enforced.answer.reason, enforced.answer.status) == (
+            False,
+            "internal_error",
+            503,
+        )
+        assert audit.events[-1].decision.reason == "internal_error"
+        reported = await build(Mode.REPORT).authorize(_request(make_token(), body))
+        assert (reported.answer.allowed, reported.evaluated.reason) == (True, "internal_error")
+
 
 class TestParseRpcCalls:
     def test_empty_body(self) -> None:
@@ -251,8 +321,16 @@ class TestParseRpcCalls:
             b'{"id": 1, "method": "x"}',
             b'{"jsonrpc": "2.0", "method": 5}',
             b'["x"]',
+            b"[" * 100_000,
         ],
     )
     def test_invalid(self, body: bytes) -> None:
         with pytest.raises(InvalidRpcBodyError):
             parse_rpc_calls(body)
+
+    def test_arguments_too_deep_to_hash(self) -> None:
+        deep: Any = []
+        for _ in range(50_000):
+            deep = [deep]
+        with pytest.raises(InvalidRpcBodyError):
+            _call("tools/call", {"name": "get_deal", "arguments": deep})

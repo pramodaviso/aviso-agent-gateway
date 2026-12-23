@@ -138,6 +138,27 @@ def test_protected_resource_metadata_names_auth_service() -> None:
     assert ISSUER in body["authorization_servers"]
 
 
+@pytest.mark.parametrize(
+    "path", ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"]
+)
+def test_metadata_paths_carry_no_mcp_traffic(path: str) -> None:
+    # The metadata route has an MCP backend but no gateway-authz: only GET may match it.
+    headers = {
+        "authorization": f"Bearer {token()}",
+        "content-type": "application/json",
+        "accept": "application/json, text/event-stream",
+    }
+    for method, params in (
+        ("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                        "clientInfo": {"name": "e2e", "version": "1"}}),
+        ("tools/call", {"name": "get_deal", "arguments": {}}),
+    ):
+        body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        response = httpx.post(f"{GATEWAY}{path}", json=body, headers=headers, timeout=15)
+        assert response.status_code != 200, (method, response.status_code, response.text[:200])
+        assert not _succeeded(response.status_code, _message(response))
+
+
 def test_no_token_gets_a_challenge_pointing_at_the_metadata() -> None:
     response = Mcp(None).initialize()
     assert response.status_code == 401
@@ -275,3 +296,12 @@ class TestReport:
         reasons = {line["reason"] for line in would}
         assert {"tool_not_allowed", "tenant_suspended"} <= reasons
         assert all(line["mode"] == "report" and not line["enforced"] for line in would)
+
+    def test_kill_switches_still_refuse(self) -> None:
+        # mcp-server has no kill switches of its own, so report mode applies them.
+        try:
+            set_switches({"all_traffic": True})
+            assert Mcp(token()).initialize().status_code == 403
+        finally:
+            set_switches({})
+        assert Mcp(token()).initialize().status_code == 200

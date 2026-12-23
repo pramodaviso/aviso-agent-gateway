@@ -18,8 +18,10 @@ __all__ = ["Settings"]
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="GATEWAY_AUTHZ_", extra="ignore", frozen=True)
 
-    # report: record decisions, refuse nothing (step 1.38, at most 30 days). enforce: refuse.
-    mode: Mode = Mode.REPORT
+    # Required, so no deployment ends up in report mode by omission.
+    # report: record decisions and apply only kill switches (step 1.38, at most 30 days).
+    # enforce: refuse.
+    mode: Mode
 
     # Token verification, the same issuer and JWKS agentgateway uses.
     auth_issuer: Annotated[str, Field(min_length=1)]

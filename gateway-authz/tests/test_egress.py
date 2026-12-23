@@ -182,6 +182,18 @@ class TestEvaluate:
         call = (RpcCall(method="tools/call", tool="get_device"),)
         assert self._decide(call, switches=switches).reason == "killed_tool"
 
+    def test_user_switch_matches_however_it_is_spelled(self) -> None:
+        # The same entry stops inbound and egress: both compare lower-cased.
+        switches = KillSwitches(users=frozenset({"Pat@LogicMonitor.COM"}))
+        assert self._decide(switches=switches).reason == "killed_user"
+
+    def test_user_switch_matches_sub_when_target_username_differs(self) -> None:
+        who = caller(sub="Pat@Aviso-Tenant.example", target_username="pat@lm.example")
+        assert who.subject == "pat@aviso-tenant.example"
+        switches = KillSwitches(users=frozenset({"pat@aviso-tenant.example"}))
+        assert evaluate_egress(who, LM, switches, ()).reason == "killed_user"
+        assert caller().subject is None
+
     def test_no_target_is_not_killed_by_target_switch(self) -> None:
         switches = KillSwitches(targets=frozenset({"lm-okta"}))
         assert self._decide(target=None, switches=switches).reason == "target_not_allowed"
@@ -287,7 +299,7 @@ class TestEgressAuthorizer:
     @pytest.mark.parametrize(
         ("error", "reason", "status"),
         [
-            (CredentialRefusedError("broker_refused"), "credential_refused:broker_refused", 403),
+            (CredentialRefusedError("broker_refused"), "credential_refused", 403),
             (CredentialUnavailableError("broker_unreachable"), "credential_unavailable", 503),
         ],
     )
@@ -297,6 +309,21 @@ class TestEgressAuthorizer:
         world.credentials.error = error
         outcome = await world.call(rpc("tools/list"))
         assert (outcome.decision.reason, outcome.decision.status) == (reason, status)
+
+    async def test_refusal_reason_is_fixed_and_upstream_text_is_audited(self, world: World) -> None:
+        world.credentials.error = CredentialRefusedError("broker_" + "x" * 100)
+        outcome = await world.call(rpc("tools/list"))
+        assert outcome.decision.reason == "credential_refused"
+        record = audit_record(world.audit.events[-1])
+        assert record["reason"] == "credential_refused"
+        assert record["reason_detail"] == ("broker_" + "x" * 100)[:64]
+
+    async def test_unexpected_errors_fail_closed_and_are_audited(self, world: World) -> None:
+        world.credentials.error = RuntimeError("bug")
+        outcome = await world.call(rpc("tools/list"))
+        assert (outcome.decision.reason, outcome.decision.status) == ("internal_error", 503)
+        assert outcome.upstream_token is None
+        assert world.audit.events[-1].decision.reason == "internal_error"
 
     async def test_refusals_never_reach_the_broker(self, world: World) -> None:
         cases = [

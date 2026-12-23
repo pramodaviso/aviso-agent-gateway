@@ -168,13 +168,15 @@ def _json(response: httpx.Response) -> dict[str, Any]:
 
 def _error(response: httpx.Response) -> str:
     error = _json(response).get("error")
-    return error if isinstance(error, str) and error.isidentifier() else "refused"
+    if isinstance(error, str) and error.isidentifier() and len(error) <= 48:
+        return error
+    return "refused"
 
 
 def _reason(response: httpx.Response) -> str | None:
     body = _json(response)
     for name in ("reason", "error"):
         value = body.get(name)
-        if isinstance(value, str) and value.replace("_", "").isalnum():
+        if isinstance(value, str) and value.replace("_", "").isalnum() and len(value) <= 48:
             return value
     return None

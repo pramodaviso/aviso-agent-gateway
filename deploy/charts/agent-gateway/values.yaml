@@ -82,8 +82,11 @@ gatewayEnv:
 gatewayAuthz:
   image:
     repository: ""
-    tag: latest
-    pullPolicy: Always
+    # Required: the immutable tag the release pipeline built (the git SHA), set with
+    # --set gatewayAuthz.image.tag=<sha>. `latest` is refused. A digest wins over the tag.
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
   replicas: 3
   resources:
     requests: {cpu: 100m, memory: 128Mi}
@@ -93,7 +96,7 @@ gatewayAuthz:
   serverTlsSecret: gateway-authz-server-tls
   # private_key_jwt key for gateway-authz's own service token (key `client-key.pem`).
   clientKeySecret: gateway-authz-client-key
-  # report (at most 30 days, step 1.38), then enforce.
+  # report (at most 30 days, step 1.38), then enforce. Kill switches refuse in both.
   mode: report
   env: {}
   killSwitches:
@@ -104,6 +107,13 @@ gatewayAuthz:
     tools: []
   serviceAccount:
     annotations: {}
+  # Pods gateway-authz may call besides mcp-server, in backends.namespace (its egress
+  # NetworkPolicy). Empty renders no rule. Set both with pools.egress.enabled.
+  egressTo:
+    # auth-service-ms's internal listener (the RFC 8693 exchange).
+    authServicePodLabels: {}
+    # The credential broker's internal (mTLS) listener.
+    brokerPodLabels: {}
   # Egress (with pools.egress.enabled).
   egress:
     # auth-service-ms's RFC 8693 exchange on its internal listener.

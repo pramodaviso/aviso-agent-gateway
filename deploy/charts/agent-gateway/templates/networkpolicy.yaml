@@ -1,4 +1,10 @@
-# gateway-authz accepts only agentgateway pods; mTLS is the second lock.
+# gateway-authz accepts only agentgateway pods; mTLS is the second lock. It holds a
+# signing key and the broker client certificate, so it may call only what it uses:
+# mcp-server (tenant policy), auth-service-ms (JWKS, its token, the exchange), the
+# credential broker, and DNS.
+{{- if and .Values.pools.egress.enabled (not (and .Values.gatewayAuthz.egressTo.authServicePodLabels .Values.gatewayAuthz.egressTo.brokerPodLabels)) }}
+{{- fail "pools.egress.enabled needs gatewayAuthz.egressTo.authServicePodLabels and brokerPodLabels, or gateway-authz cannot reach the exchange and the broker" }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -7,7 +13,7 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: gateway-authz
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
   ingress:
   - from:
     - podSelector:
@@ -18,6 +24,52 @@ spec:
   # Prometheus and the kubelet probes reach the ops port.
   - ports:
     - {port: 9100, protocol: TCP}
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ .Values.backends.namespace }}
+      podSelector:
+        matchLabels:
+          {{- toYaml .Values.backends.mcpServerPodLabels | nindent 10 }}
+  {{- with .Values.gatewayAuthz.egressTo.authServicePodLabels }}
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ $.Values.backends.namespace }}
+      podSelector:
+        matchLabels:
+          {{- toYaml . | nindent 10 }}
+  {{- end }}
+  {{- with .Values.gatewayAuthz.egressTo.brokerPodLabels }}
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ $.Values.backends.namespace }}
+      podSelector:
+        matchLabels:
+          {{- toYaml . | nindent 10 }}
+  {{- end }}
+  {{- with .Values.authServiceCidrs }}
+  - to:
+    {{- range . }}
+    - ipBlock: {cidr: {{ . }}}
+    {{- end }}
+    ports:
+    - {port: 443, protocol: TCP}
+  {{- end }}
+  {{- if .Values.publicHttpsEgress }}
+  # JWKS and the token endpoint on the public issuer host, where there is no egress proxy.
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+    ports:
+    - {port: 443, protocol: TCP}
+  {{- end }}
+  - ports:
+    - {port: 53, protocol: UDP}
+    - {port: 53, protocol: TCP}
 ---
 # agentgateway: the edge may call it; it may call gateway-authz, the backends,
 # auth-service-ms (JWKS) and DNS. Internet egress goes through the egress-proxy

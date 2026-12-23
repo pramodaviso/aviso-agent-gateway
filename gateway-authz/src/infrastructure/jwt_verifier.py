@@ -82,8 +82,11 @@ class JwksTokenVerifier(_BaseVerifier):
             algorithms=algorithms,
             leeway_seconds=leeway_seconds,
         )
+        # The key set is cached for 600 s and re-fetched on an unknown kid. Individual
+        # keys are not cached on top of it (cache_keys): PyJWT's per-kid cache never
+        # expires, so a key removed from the set would stay trusted until restart.
         self._client = jwt.PyJWKClient(
-            jwks_url, cache_keys=True, lifespan=600, timeout=int(max(1, timeout_seconds))
+            jwks_url, cache_keys=False, lifespan=600, timeout=int(max(1, timeout_seconds))
         )
 
     def _key_for(self, token: str) -> Any:

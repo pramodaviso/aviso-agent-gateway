@@ -40,6 +40,17 @@ binds:
           - ${A2A_LEGACY_RESOURCE_URL}
           jwks:
             url: ${AUTH_JWKS_URL}
+        # Per-replica limits ahead of gateway-authz and the product server: one bucket per
+        # user (sub; tokens without one share a bucket), and a ceiling for the replica.
+        # Exceeding either answers 429. mcp-server keeps the tenant's own quotas.
+        localRateLimit:
+        - key: jwt.sub
+          maxTokens: 200
+          tokensPerFill: 10
+          fillInterval: 1s
+        - maxTokens: 2000
+          tokensPerFill: 1000
+          fillInterval: 1s
         extAuthz:
           host: ${GATEWAY_AUTHZ_HOST}
           failureMode:

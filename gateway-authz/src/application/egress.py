@@ -15,6 +15,7 @@ an outbound call that should have been refused cannot be taken back.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 import uuid
 from collections.abc import Callable
@@ -52,7 +53,13 @@ from domain.ports import (
     TokenVerifier,
 )
 
-__all__ = ["EgressAuthorizer", "EgressOutcome"]
+__all__ = ["CREDENTIAL_REFUSALS", "EgressAuthorizer", "EgressOutcome"]
+
+_logger = logging.getLogger(__name__)
+
+# The only refusal reasons a credential error may surface to clients and metrics. The
+# upstream's own wording goes to the audit line (``Decision.detail``), length-capped.
+CREDENTIAL_REFUSALS = frozenset({"credential_refused"})
 
 
 class EgressOutcome(BaseModel):
@@ -113,6 +120,10 @@ class EgressAuthorizer:
         except _Refused as refused:
             decision = refused.decision
             upstream = None
+        except Exception:
+            _logger.exception("egress authorization failed unexpectedly")
+            decision = Decision.deny("internal_error", status=503)
+            upstream = None
         self._audit.record(
             AuditEvent(
                 route="egress",
@@ -171,6 +182,6 @@ class EgressAuthorizer:
             # The fixed reason the web app turns into "Connect <target>" (step 1.20).
             raise _Refused(Decision.deny("connect_required", status=403)) from exc
         except CredentialRefusedError as exc:
-            raise _Refused(Decision.deny(f"credential_refused:{exc.reason}")) from exc
+            raise _Refused(Decision.deny("credential_refused", detail=exc.reason[:64])) from exc
         except CredentialUnavailableError as exc:
             raise _Refused(Decision.deny("credential_unavailable", status=503)) from exc

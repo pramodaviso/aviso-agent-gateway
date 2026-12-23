@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from domain.caller import ChannelMode
 
@@ -68,3 +68,10 @@ class KillSwitches(BaseModel):
     tools: frozenset[str] = Field(default_factory=frozenset)
     # Egress: customer targets (registry ids) turned off for everyone.
     targets: frozenset[str] = Field(default_factory=frozenset)
+
+    @field_validator("users")
+    @classmethod
+    def _users_lower_case(cls, users: frozenset[str]) -> frozenset[str]:
+        # Usernames are email addresses: one user, however the operator or the token
+        # spells it. Inbound and egress both compare lower-cased.
+        return frozenset(user.strip().lower() for user in users)
