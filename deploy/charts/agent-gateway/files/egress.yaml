@@ -1,0 +1,110 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+#
+# Agent Gateway, egress pool: outbound MCP calls to customer targets, as the user
+# (target design S5; steps 1.17, 1.19, 1.20). Pinned to agentgateway v1.8.1.
+#
+# This file is a Helm template: one route per entry in .Values.egress.targets, the
+# same list gateway-authz loads, so a target has a route only if gateway-authz knows it.
+# CI renders it and validates the result against the release's schema.
+#
+# Dollar-brace environment references are expanded by agentgateway when it reads the
+# file, including inside comments: never write one in a comment here.
+#
+# Request path:
+#   Aviso chat (web app back end) -> this pool, /egress/mcp/<target id>
+#     -> jwtAuth (the user-context token: iss, aud = the gateway's egress, exp)
+#     -> extAuthz (gateway-authz: target, kill switches, read tools only, then the
+#        user's own token for the target from the credential broker)
+#     -> mcpAuthorization (tools/list cut to the target's reviewed read tools)
+#     -> the customer's MCP endpoint, with only the user's token for that target.
+#
+# The Aviso token never leaves: jwtAuth removes it after verifying it, and the only
+# Authorization the upstream sees is the one gateway-authz returned (includeResponseHeaders).
+# Responses are marked untrusted (x-aviso-untrusted) for the chat's taint handling.
+# No retries: a write must never be sent twice (writes are off in M1 anyway).
+
+config:
+  adminAddr: "off"
+  readinessAddr: 0.0.0.0:15021
+  statsAddr: 0.0.0.0:15020
+  logging:
+    format: json
+    level: info
+  session:
+    key: ${AGW_SESSION_KEY}
+  mcp:
+    sessionTtl: 30m
+  sensitiveHeaders:
+  - mcp-session-id
+
+binds:
+- port: 8080
+  listeners:
+  - name: egress
+    protocol: HTTP
+    {{- if not .Values.egress.targets }}
+    routes: []
+    {{- else }}
+    routes:
+    {{- range .Values.egress.targets }}
+    - name: egress-{{ .id }}
+      matches:
+      - path:
+          exact: /egress/mcp/{{ .id }}
+      backends:
+      - mcp:
+          prefixMode: never
+          failureMode: failClosed
+          targets:
+          - name: {{ .id }}
+            mcp:
+              host: {{ .url | quote }}
+      policies:
+        jwtAuth:
+          mode: strict
+          issuer: ${AUTH_ISSUER}
+          audiences:
+          - ${EGRESS_AUDIENCE}
+          jwks:
+            url: ${AUTH_JWKS_URL}
+        extAuthz:
+          host: ${GATEWAY_AUTHZ_HOST}
+          failureMode:
+            denyWithStatus: 503
+          includeRequestHeaders:
+          - mcp-session-id
+          - mcp-protocol-version
+          - content-type
+          - traceparent
+          includeRequestBody:
+            maxRequestBytes: 262144
+            allowPartialMessage: false
+          policies:
+            backendTLS:
+              cert: /etc/agent-gateway/authz-tls/tls.crt
+              key: /etc/agent-gateway/authz-tls/tls.key
+              root: /etc/agent-gateway/authz-tls/ca.crt
+              hostname: ${GATEWAY_AUTHZ_TLS_NAME}
+          protocol:
+            http:
+              path: '"/authz/egress"'
+              addRequestHeaders:
+                authorization: '"Bearer " + jwt.rawToken.unredacted()'
+                x-aviso-original-path: request.path
+                x-aviso-original-method: request.method
+              # The user's token for this target, and nothing else from the answer.
+              includeResponseHeaders:
+              - authorization
+              metadata:
+                tools: json(response.body).tools
+        mcpAuthorization:
+          rules:
+          - require: '!has(mcp.tool) || mcp.tool.name in extauthz.tools'
+        transformations:
+          response:
+            add:
+              x-aviso-untrusted: '"true"'
+        timeout:
+          requestTimeout: {{ .timeout_seconds | default 60 }}s
+    {{- end }}
+    {{- end }}

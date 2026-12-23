@@ -26,10 +26,12 @@ the registry 1.43, the credential broker and token exchange 1.4), agents as MCP 
 deploy/charts/agent-gateway/   Helm chart: agentgateway pools, gateway-authz, NetworkPolicy, KEDA, ingress
   files/mcp.yaml               agentgateway config, MCP pool (the source of truth)
   files/a2a.yaml               agentgateway config, A2A pool (off in M1)
+  files/egress.yaml            agentgateway config, egress pool: a Helm template, one route per egress.targets entry
 deploy/helm-values/            dev.yaml, prod.yaml
 gateway-authz/                 Python 3.12 external authorization service
 local/                         docker-compose for a local gateway in front of a local mcp-server
-scripts/validate_gateway_config.py   checks files/*.yaml against the pinned release's schema
+scripts/validate_gateway_config.py   checks gateway configs against the pinned release's schema
+scripts/render_gateway_configs.sh    the configs as deployed (egress rendered by Helm), for the checks
 docs/architecture.md           request path, decisions, what to confirm in the pilot
 ```
 
@@ -44,6 +46,21 @@ client ─► edge ─► agentgateway /mcp
                         tools/call tool on the allow-list; audit line + metrics
                    3. mcpAuthorization: tools/list cut to gateway-authz's tool list
                    4. ─► mcp-server (the `aviso` product server), caller's token unchanged until M3
+```
+
+## Request path (egress, the user's own token to a customer)
+
+```
+web app back end ─► agentgateway egress pool /egress/mcp/<target>
+                   1. jwtAuth: the user-context token (aud = the gateway's egress)
+                   2. extAuthz ─mTLS─► gateway-authz /authz/egress
+                        caller from claims; target from the path; kill switches;
+                        read tools only; exchange at auth-service-ms (once per egress
+                        token) for a broker token; broker releases the user's token
+                        for this decision; answer carries Authorization for upstream
+                   3. mcpAuthorization: tools/list cut to the target's read tools
+                   4. ─► the customer's MCP endpoint with only the user's own token;
+                        response marked x-aviso-untrusted
 ```
 
 ## Develop

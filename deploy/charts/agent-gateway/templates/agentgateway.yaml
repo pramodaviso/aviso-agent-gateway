@@ -24,7 +24,11 @@ spec:
         aviso.com/pool: {{ $name }}
       annotations:
         # Roll the pods when the config changes.
+        {{- if $pool.templated }}
+        checksum/config: {{ tpl ($.Files.Get $pool.configFile) $ | sha256sum }}
+        {{- else }}
         checksum/config: {{ $.Files.Get $pool.configFile | sha256sum }}
+        {{- end }}
         prometheus.io/scrape: "true"
         prometheus.io/port: "15020"
     spec:

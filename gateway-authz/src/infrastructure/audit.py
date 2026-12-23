@@ -25,6 +25,7 @@ _logger = logging.getLogger(__name__)
 def audit_record(event: AuditEvent) -> dict[str, Any]:
     """The audit line's fields. Stable names: Splunk searches and alerts use them."""
     caller = event.caller
+    egress = event.egress_caller
     record: dict[str, Any] = {
         "event": "gateway_authz.decision",
         "route": event.route,
@@ -50,6 +51,19 @@ def audit_record(event: AuditEvent) -> dict[str, Any]:
             for c in event.calls
         ],
     }
+    if event.route == "egress":
+        record.update(
+            {
+                "tenant": egress.tenant if egress else None,
+                "client_id": egress.client_id if egress else None,
+                "user": egress.user if egress else None,
+                "channel": "user_oauth" if egress else None,
+                "token_id": egress.token_id if egress else None,
+                "grant_id": egress.grant_id if egress else None,
+                "target_id": event.target_id,
+                "decision_id": event.decision_id,
+            }
+        )
     return record
 
 

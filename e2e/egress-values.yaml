@@ -1,0 +1,22 @@
+# Renders the egress pool for the e2e (run.sh): one target, the mock LM server.
+pools:
+  egress:
+    enabled: true
+gatewayEnv:
+  EGRESS_AUDIENCE: http://localhost:18090/egress
+gatewayAuthz:
+  egress:
+    tokenExchangeUrl: http://upstreams:9100/internal/tokens/exchange
+    brokerUrl: http://upstreams:9100
+    brokerAudience: https://broker.e2e
+egress:
+  callers:
+    namespace: e2e
+    podLabels: {app: e2e}
+  targets:
+  - id: lm-okta
+    tenant: logicmonitor.com
+    connection: lm-okta
+    url: http://mock-lm:8000/mcp
+    read_tools: [list_alerts, get_device]
+    timeout_seconds: 30

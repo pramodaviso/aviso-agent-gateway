@@ -26,6 +26,7 @@ spec:
       labels:
         app.kubernetes.io/name: gateway-authz
       annotations:
+        checksum/egress-targets: {{ toJson .Values.egress.targets | sha256sum }}
         prometheus.io/scrape: "true"
         prometheus.io/port: "9100"
         prometheus.io/path: /metrics
@@ -62,6 +63,17 @@ spec:
         - {name: GATEWAY_AUTHZ_TLS_CLIENT_CA_FILE, value: /etc/gateway-authz/tls/ca.crt}
         - {name: GATEWAY_AUTHZ_CLIENT_KEY_FILE, value: /etc/gateway-authz/client-key/client-key.pem}
         - {name: GATEWAY_AUTHZ_KILL_SWITCH_FILE, value: /etc/gateway-authz/kill-switches/kill-switches.json}
+        {{- if .Values.pools.egress.enabled }}
+        - {name: GATEWAY_AUTHZ_EGRESS_ENABLED, value: "true"}
+        - {name: GATEWAY_AUTHZ_EGRESS_AUDIENCE, value: {{ required "gatewayEnv.EGRESS_AUDIENCE" .Values.gatewayEnv.EGRESS_AUDIENCE | quote }}}
+        - {name: GATEWAY_AUTHZ_EGRESS_TARGETS_FILE, value: /etc/gateway-authz/egress-targets/targets.json}
+        - {name: GATEWAY_AUTHZ_TOKEN_EXCHANGE_URL, value: {{ required "gatewayAuthz.egress.tokenExchangeUrl" .Values.gatewayAuthz.egress.tokenExchangeUrl | quote }}}
+        - {name: GATEWAY_AUTHZ_BROKER_URL, value: {{ required "gatewayAuthz.egress.brokerUrl" .Values.gatewayAuthz.egress.brokerUrl | quote }}}
+        - {name: GATEWAY_AUTHZ_BROKER_AUDIENCE, value: {{ required "gatewayAuthz.egress.brokerAudience" .Values.gatewayAuthz.egress.brokerAudience | quote }}}
+        - {name: GATEWAY_AUTHZ_BROKER_TLS_CERT_FILE, value: /etc/gateway-authz/broker-tls/tls.crt}
+        - {name: GATEWAY_AUTHZ_BROKER_TLS_KEY_FILE, value: /etc/gateway-authz/broker-tls/tls.key}
+        - {name: GATEWAY_AUTHZ_BROKER_TLS_CA_FILE, value: /etc/gateway-authz/broker-tls/ca.crt}
+        {{- end }}
         {{- range $k, $v := .Values.gatewayAuthz.env }}
         - name: {{ $k }}
           value: {{ $v | quote }}
@@ -84,6 +96,10 @@ spec:
         - {name: tls, mountPath: /etc/gateway-authz/tls, readOnly: true}
         - {name: client-key, mountPath: /etc/gateway-authz/client-key, readOnly: true}
         - {name: kill-switches, mountPath: /etc/gateway-authz/kill-switches, readOnly: true}
+        {{- if .Values.pools.egress.enabled }}
+        - {name: egress-targets, mountPath: /etc/gateway-authz/egress-targets, readOnly: true}
+        - {name: broker-tls, mountPath: /etc/gateway-authz/broker-tls, readOnly: true}
+        {{- end }}
       volumes:
       - name: tls
         secret: {secretName: {{ .Values.gatewayAuthz.serverTlsSecret }}}
@@ -91,6 +107,12 @@ spec:
         secret: {secretName: {{ .Values.gatewayAuthz.clientKeySecret }}}
       - name: kill-switches
         configMap: {name: gateway-authz-kill-switches}
+      {{- if .Values.pools.egress.enabled }}
+      - name: egress-targets
+        configMap: {name: gateway-authz-egress-targets}
+      - name: broker-tls
+        secret: {secretName: {{ .Values.gatewayAuthz.egress.brokerClientTlsSecret }}}
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service
